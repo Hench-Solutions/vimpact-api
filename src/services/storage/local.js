@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../../config/index.js';
 
-/** Local disk under PHOTO_STORAGE_PATH (default `.data/gatepass`, created on demand). */
+/** Local disk under PHOTO_STORAGE_PATH (default `.data/gatepass`). Dirs created only on write. */
 export function createLocalStorage() {
   const root = config.photo.storagePath;
   const prefix = config.photo.urlPrefix;
@@ -11,9 +11,6 @@ export function createLocalStorage() {
 
   return {
     name: 'local',
-    async ensureReady() {
-      await fs.mkdir(root, { recursive: true });
-    },
     async writePhoto(gatePassNo, fileName, bytes) {
       const folder = path.join(root, gatePassNo);
       await fs.mkdir(folder, { recursive: true });

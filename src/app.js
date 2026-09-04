@@ -4,7 +4,7 @@ import path from 'node:path';
 import swaggerUi from 'swagger-ui-express';
 import { config } from './config/index.js';
 import { openApiSpec } from './config/openapi.js';
-import { initStorage, getStorage } from './services/storage/index.js';
+import { getStorage } from './services/storage/index.js';
 import { errorHandler } from './middleware/error.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/user.js';
@@ -59,7 +59,6 @@ app.use('/', swaggerUi.serve, swaggerUi.setup(openApiSpec, { customSiteTitle: 'V
 app.use(errorHandler);
 
 export async function createApp() {
-  await initStorage();
   return app;
 }
 

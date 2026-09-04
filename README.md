@@ -69,7 +69,7 @@ HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`42
 
 | Provider | Env | Use when |
 |----------|-----|----------|
-| `local` (default) | `PHOTO_STORAGE_PATH=.data/gatepass` | Durable local disk; dir created at runtime |
+| `local` (default) | `PHOTO_STORAGE_PATH=.data/gatepass` | Durable local disk; dirs created only on upload |
 | `azure` | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_STORAGE_CONTAINER` | Shared / cloud hosts without durable local disk |
 
 DB stores relative paths like `/gatepass/{GatePassNo}/1.jpg`. Clients resolve them as `{API_BASE}/gatepass/...`. The API streams bytes from local disk or Azure Blob at that URL.

@@ -10,9 +10,3 @@ export function getStorage() {
     config.photo.provider === 'azure' ? createAzureStorage() : createLocalStorage();
   return storage;
 }
-
-export async function initStorage() {
-  const s = getStorage();
-  await s.ensureReady();
-  return s;
-}

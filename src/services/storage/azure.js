@@ -23,12 +23,18 @@ export function createAzureStorage() {
       .replace(/\\/g, '/');
   }
 
+  let containerReady = null;
+  async function ensureContainer() {
+    if (!containerReady) {
+      containerReady = container.createIfNotExists().then(() => undefined);
+    }
+    await containerReady;
+  }
+
   return {
     name: 'azure',
-    async ensureReady() {
-      await container.createIfNotExists();
-    },
     async writePhoto(gatePassNo, fileName, bytes) {
+      await ensureContainer();
       const relativePath = `/${prefix}/${gatePassNo}/${fileName}`;
       const blob = container.getBlockBlobClient(blobNameFromRelative(relativePath));
       await blob.uploadData(Buffer.from(bytes), {

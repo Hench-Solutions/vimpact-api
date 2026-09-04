@@ -1,9 +1,52 @@
+import net from 'node:net';
 import sql from 'mssql';
 import { config } from '../config/index.js';
 
+function isTruthy(value) {
+  const v = String(value ?? '').toLowerCase();
+  return v === 'true' || v === '1' || v === 'yes';
+}
+
+function parseServerAndPort(raw) {
+  let host = String(raw || '').trim();
+  if (host.toLowerCase().startsWith('tcp:')) host = host.slice(4).trim();
+
+  let port;
+
+  // Server=host,1433 (ADO.NET)
+  const comma = host.lastIndexOf(',');
+  if (comma !== -1) {
+    const maybePort = Number(host.slice(comma + 1).trim());
+    if (Number.isFinite(maybePort) && maybePort > 0) {
+      port = maybePort;
+      host = host.slice(0, comma).trim();
+    }
+  } else if (host.startsWith('[') && host.includes(']:')) {
+    // [IPv6]:port
+    const end = host.indexOf(']:');
+    const maybePort = Number(host.slice(end + 2).trim());
+    if (Number.isFinite(maybePort) && maybePort > 0) {
+      port = maybePort;
+      host = host.slice(1, end);
+    }
+  } else if (!net.isIP(host)) {
+    // hostname:port (not bare IPv4/IPv6)
+    const colon = host.lastIndexOf(':');
+    if (colon !== -1) {
+      const maybePort = Number(host.slice(colon + 1).trim());
+      if (Number.isFinite(maybePort) && maybePort > 0) {
+        port = maybePort;
+        host = host.slice(0, colon).trim();
+      }
+    }
+  }
+
+  return { server: host, port };
+}
+
 /**
  * Parse ADO.NET-style connection strings into mssql config
- * (Server=…;Database=…;User Id=…;Password=…;TrustServerCertificate=…).
+ * (Server=…;Database=…;User Id=…;Password=…;TrustServerCertificate=…;Encrypt=…).
  */
 export function parseConnectionString(connStr) {
   if (!connStr) throw new Error('DB_CONNECT is not configured.');
@@ -19,34 +62,48 @@ export function parseConnectionString(connStr) {
     parts[key] = value;
   }
 
-  const server = parts.server || parts['data source'] || parts.address || parts.addr || parts.networkaddress;
+  const rawServer =
+    parts.server || parts['data source'] || parts.address || parts.addr || parts.networkaddress;
+  const { server, port } = parseServerAndPort(rawServer);
   const database = parts.database || parts['initial catalog'];
   const user = parts['user id'] || parts.uid || parts.user;
   const password = parts.password || parts.pwd;
-  const trust =
-    String(parts.trustservercertificate || '').toLowerCase() === 'true' ||
-    String(parts.trustservercertificate || '') === '1';
-  const encryptRaw = parts.encrypt;
+
   const encrypt =
-    encryptRaw === undefined
-      ? true
-      : String(encryptRaw).toLowerCase() === 'true' || encryptRaw === '1';
-  const connectTimeout = Number(parts['connect timeout'] || parts.connectiontimeout || 30) * 1000;
+    parts.encrypt === undefined ? true : isTruthy(parts.encrypt);
+  const trust =
+    parts.trustservercertificate === undefined
+      ? false
+      : isTruthy(parts.trustservercertificate);
+
+  const connectTimeout =
+    Number(parts['connect timeout'] || parts.connectiontimeout || 30) * 1000;
 
   if (!server || !database) {
     throw new Error('DB_CONNECT must include Server and Database.');
   }
 
-  return {
+  const options = {
+    encrypt,
+    trustServerCertificate: trust,
+    enableArithAbort: true,
+  };
+
+  // Node TLS rejects servername=IP; tedious still passes the host unless overridden.
+  // A non-IP placeholder is safe when trustServerCertificate is enabled (typical for IP SQL hosts).
+  if (net.isIP(server)) {
+    options.serverName = 'mssql';
+    if (parts.trustservercertificate === undefined) {
+      options.trustServerCertificate = true;
+    }
+  }
+
+  const cfg = {
     server,
     database,
     user,
     password,
-    options: {
-      encrypt,
-      trustServerCertificate: trust,
-      enableArithAbort: true,
-    },
+    options,
     connectionTimeout: connectTimeout,
     requestTimeout: Math.max(connectTimeout, 60000),
     pool: {
@@ -55,6 +112,10 @@ export function parseConnectionString(connStr) {
       idleTimeoutMillis: 30000,
     },
   };
+
+  if (port) cfg.port = port;
+
+  return cfg;
 }
 
 let poolPromise = null;
