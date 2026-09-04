@@ -45,14 +45,34 @@ function parseServerAndPort(raw) {
 }
 
 /**
+ * Normalize env-pasted connection strings: trim, drop BOM, strip outer quotes.
+ * Vercel/dashboard stores values literally — outer quotes from local .env must not be included.
+ */
+function normalizeConnectionString(connStr) {
+  let s = String(connStr ?? '')
+    .replace(/^\uFEFF/, '')
+    .trim();
+  if (
+    (s.startsWith('"') && s.endsWith('"') && s.length >= 2) ||
+    (s.startsWith("'") && s.endsWith("'") && s.length >= 2)
+  ) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+}
+
+/**
  * Parse ADO.NET-style connection strings into mssql config
  * (Server=…;Database=…;User Id=…;Password=…;TrustServerCertificate=…;Encrypt=…).
  */
 export function parseConnectionString(connStr) {
   if (!connStr) throw new Error('DB_CONNECT is not configured.');
 
+  const normalized = normalizeConnectionString(connStr);
+  if (!normalized) throw new Error('DB_CONNECT is not configured.');
+
   const parts = {};
-  for (const segment of connStr.split(';')) {
+  for (const segment of normalized.split(';')) {
     const trimmed = segment.trim();
     if (!trimmed) continue;
     const eq = trimmed.indexOf('=');
@@ -80,7 +100,9 @@ export function parseConnectionString(connStr) {
     Number(parts['connect timeout'] || parts.connectiontimeout || 30) * 1000;
 
   if (!server || !database) {
-    throw new Error('DB_CONNECT must include Server and Database.');
+    throw new Error(
+      'DB_CONNECT must include Server (or Data Source) and Database (or Initial Catalog). If set in a dashboard, paste without outer quotes; check the value was not truncated.',
+    );
   }
 
   const options = {
