@@ -1,0 +1,345 @@
+import path from 'node:path';
+import { query, queryFirst, execute, executeScalar } from '../db.js';
+import { getStorage } from '../storage/index.js';
+import { extractText } from './ocrService.js';
+import { parseInvoiceFields } from './invoiceParser.js';
+import {
+  SUCCESS,
+  NO_RECORDS,
+  BUSINESS_ERROR,
+  MSG_SUCCESS,
+  MSG_NO_RECORDS,
+  MSG_SAVED,
+  MSG_DELETED,
+} from '../utils/constants.js';
+
+function mapListItem(row) {
+  return {
+    gatePassId: row.GatePassId,
+    gatePassNo: row.GatePassNo,
+    status: row.Status,
+    createdAt: row.CreatedAt,
+    photoCount: row.PhotoCount,
+    firstPhotoUrl: row.FirstPhotoUrl,
+    editUsed: !!row.EditUsed,
+    guardName: row.GuardName ?? undefined,
+    invoiceNo: row.InvoiceNo,
+    invoiceDate: row.InvoiceDate,
+    vendorName: row.VendorName,
+    amount: row.Amount != null ? Number(row.Amount) : null,
+    ocrStatus: row.OcrStatus || 'pending',
+  };
+}
+
+async function createGatePassRow(guardId) {
+  const sql = `
+    DECLARE @Today DATE = CAST(GETDATE() AS DATE);
+    DECLARE @Seq INT;
+    DECLARE @SeqTable TABLE (LastNo INT);
+
+    MERGE dbo.TrnGatePassCounter WITH (HOLDLOCK) AS target
+    USING (SELECT @Today AS CounterDate) AS src
+    ON target.CounterDate = src.CounterDate
+    WHEN MATCHED THEN
+        UPDATE SET LastNo = LastNo + 1
+    WHEN NOT MATCHED THEN
+        INSERT (CounterDate, LastNo) VALUES (@Today, 1)
+    OUTPUT inserted.LastNo INTO @SeqTable;
+
+    SELECT @Seq = LastNo FROM @SeqTable;
+
+    DECLARE @No VARCHAR(12) = CONCAT(FORMAT(@Today, 'ddMMyy'), RIGHT('000' + CAST(@Seq AS VARCHAR(3)), 3));
+
+    INSERT INTO dbo.TrnGatePass (GatePassNo, GuardId, Status, CreatedAt, EditUsed)
+    OUTPUT INSERTED.GatePassId, INSERTED.GatePassNo
+    VALUES (@No, @GuardId, 'queued', GETDATE(), 0);`;
+
+  const row = await queryFirst(sql, { GuardId: guardId });
+  return { gatePassId: row.GatePassId, gatePassNo: row.GatePassNo };
+}
+
+async function addPhoto(gatePassId, filePath) {
+  await execute(
+    `INSERT INTO dbo.TrnGatePassPhoto (GatePassId, FilePath, TakenAt)
+     VALUES (@GatePassId, @FilePath, GETDATE());`,
+    { GatePassId: gatePassId, FilePath: filePath },
+  );
+}
+
+export async function submitGatePass(guardId, photos) {
+  const { gatePassId, gatePassNo } = await createGatePassRow(guardId);
+  const storage = getStorage();
+
+  let i = 0;
+  for (const photo of photos) {
+    i += 1;
+    const ext = path.extname(photo.originalname || '') || '.jpg';
+    const fileName = `${i}${ext}`;
+    const relativePath = await storage.writePhoto(gatePassNo, fileName, photo.buffer);
+    await addPhoto(gatePassId, relativePath);
+  }
+
+  return {
+    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
+    responseObj: { gatePassId, gatePassNo, status: 'queued' },
+  };
+}
+
+export async function listByGuard(guardId) {
+  const result = await query(
+    `SELECT
+        gp.GatePassId,
+        gp.GatePassNo,
+        gp.Status,
+        gp.CreatedAt,
+        gp.EditUsed,
+        gp.InvoiceNo, gp.InvoiceDate, gp.VendorName, gp.Amount, gp.OcrStatus,
+        (SELECT COUNT(*) FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1) AS PhotoCount,
+        (SELECT TOP 1 FilePath FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1 ORDER BY PhotoId) AS FirstPhotoUrl
+     FROM dbo.TrnGatePass gp
+     WHERE gp.GuardId = @GuardId AND gp.IsActive = 1
+     ORDER BY gp.CreatedAt DESC`,
+    { GuardId: guardId },
+  );
+  const items = (result.recordset || []).map(mapListItem);
+  return {
+    errorObj: [
+      items.length === 0
+        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+    ],
+    responseObj: items,
+  };
+}
+
+export async function listAll() {
+  const result = await query(`
+    SELECT
+        gp.GatePassId,
+        gp.GatePassNo,
+        gp.Status,
+        gp.CreatedAt,
+        gp.EditUsed,
+        u.Name AS GuardName,
+        gp.InvoiceNo, gp.InvoiceDate, gp.VendorName, gp.Amount, gp.OcrStatus,
+        (SELECT COUNT(*) FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1) AS PhotoCount,
+        (SELECT TOP 1 FilePath FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1 ORDER BY PhotoId) AS FirstPhotoUrl
+    FROM dbo.TrnGatePass gp
+    JOIN dbo.MstUser u ON u.UserId = gp.GuardId
+    WHERE gp.IsActive = 1
+    ORDER BY gp.CreatedAt DESC`);
+  const items = (result.recordset || []).map(mapListItem);
+  return {
+    errorObj: [
+      items.length === 0
+        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+    ],
+    responseObj: items,
+  };
+}
+
+export async function getPhotos(gatePassId) {
+  const result = await query(
+    `SELECT PhotoId, FilePath AS Url FROM dbo.TrnGatePassPhoto
+     WHERE GatePassId = @GatePassId AND IsActive = 1
+     ORDER BY PhotoId`,
+    { GatePassId: gatePassId },
+  );
+  const photos = (result.recordset || []).map((r) => ({
+    photoId: r.PhotoId,
+    url: r.Url,
+  }));
+  return {
+    errorObj: [
+      photos.length === 0
+        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+    ],
+    responseObj: photos,
+  };
+}
+
+async function saveInvoiceRow(gatePassId, invoiceNo, invoiceDate, vendorName, amount, ocrStatus, rawText) {
+  return execute(
+    `UPDATE dbo.TrnGatePass
+     SET InvoiceNo = @InvoiceNo, InvoiceDate = @InvoiceDate, VendorName = @VendorName,
+         Amount = @Amount, OcrStatus = @OcrStatus, OcrRawText = COALESCE(@RawText, OcrRawText)
+     WHERE GatePassId = @GatePassId`,
+    {
+      GatePassId: gatePassId,
+      InvoiceNo: invoiceNo,
+      InvoiceDate: invoiceDate,
+      VendorName: vendorName,
+      Amount: amount,
+      OcrStatus: ocrStatus,
+      RawText: rawText,
+    },
+  );
+}
+
+export async function runOcr(gatePassId) {
+  const relativePath = await executeScalar(
+    `SELECT TOP 1 FilePath FROM dbo.TrnGatePassPhoto
+     WHERE GatePassId = @GatePassId AND IsActive = 1
+     ORDER BY PhotoId`,
+    { GatePassId: gatePassId },
+  );
+
+  if (!relativePath) {
+    return {
+      errorObj: [
+        {
+          errorCode: BUSINESS_ERROR,
+          errorMessage: 'This gate pass has no uploaded documents to read.',
+        },
+      ],
+      responseObj: null,
+    };
+  }
+
+  const storage = getStorage();
+  let imageBytes;
+  try {
+    imageBytes = await storage.readByRelativePath(relativePath);
+  } catch {
+    return {
+      errorObj: [
+        {
+          errorCode: BUSINESS_ERROR,
+          errorMessage: 'The document file could not be found on the server.',
+        },
+      ],
+      responseObj: null,
+    };
+  }
+
+  const { rawText, error } = await extractText(imageBytes);
+  if (error) {
+    await saveInvoiceRow(gatePassId, null, null, null, null, 'failed', error);
+    return {
+      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: error }],
+      responseObj: null,
+    };
+  }
+
+  const { invoiceNo, invoiceDate, amount } = parseInvoiceFields(rawText || '');
+  const status =
+    invoiceNo == null && invoiceDate == null && amount == null ? 'failed' : 'ok';
+
+  await saveInvoiceRow(gatePassId, invoiceNo, invoiceDate, null, amount, status, rawText);
+
+  // AppService treats any non-null InvoiceObj as Success (even ocrStatus=failed).
+  // The "please enter manually" message from BLL is ignored when invoice != null.
+  return {
+    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SUCCESS }],
+    responseObj: {
+      gatePassId,
+      invoiceNo,
+      invoiceDate,
+      vendorName: null,
+      amount,
+      ocrStatus: status,
+    },
+  };
+}
+
+export async function saveInvoice(gatePassId, invoiceNo, invoiceDate, vendorName, amount) {
+  const rows = await saveInvoiceRow(
+    gatePassId,
+    invoiceNo ?? null,
+    invoiceDate ?? null,
+    vendorName ?? null,
+    amount ?? null,
+    'manual',
+    null,
+  );
+  return {
+    errorObj: [
+      rows > 0
+        ? { errorCode: SUCCESS, errorMessage: MSG_SAVED }
+        : { errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' },
+    ],
+    responseObj: null,
+  };
+}
+
+async function getOwnerGuardId(gatePassId) {
+  return executeScalar(
+    `SELECT GuardId FROM dbo.TrnGatePass WHERE GatePassId = @GatePassId`,
+    { GatePassId: gatePassId },
+  );
+}
+
+export async function deleteGatePass(gatePassId, guardId) {
+  const owner = await getOwnerGuardId(gatePassId);
+  if (owner == null) {
+    return {
+      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' }],
+      responseObj: null,
+    };
+  }
+  if (Number(owner) !== Number(guardId)) {
+    return {
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: 'This gate pass does not belong to you.' },
+      ],
+      responseObj: null,
+    };
+  }
+
+  const rows = await execute(
+    `UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE GatePassId = @GatePassId;
+     UPDATE dbo.TrnGatePass SET IsActive = 0 WHERE GatePassId = @GatePassId;`,
+    { GatePassId: gatePassId },
+  );
+
+  return {
+    errorObj: [
+      rows > 0
+        ? { errorCode: SUCCESS, errorMessage: MSG_DELETED }
+        : { errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' },
+    ],
+    responseObj: null,
+  };
+}
+
+export async function deletePhoto(gatePassId, photoId, guardId) {
+  const owner = await getOwnerGuardId(gatePassId);
+  if (owner == null) {
+    return {
+      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' }],
+      responseObj: null,
+    };
+  }
+  if (Number(owner) !== Number(guardId)) {
+    return {
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: 'This gate pass does not belong to you.' },
+      ],
+      responseObj: null,
+    };
+  }
+
+  const filePath = await executeScalar(
+    `UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE PhotoId = @PhotoId;
+     SELECT FilePath FROM dbo.TrnGatePassPhoto WHERE PhotoId = @PhotoId;`,
+    { PhotoId: photoId },
+  );
+
+  if (filePath == null) {
+    return {
+      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Photo not found.' }],
+      responseObj: null,
+    };
+  }
+
+  await execute(`UPDATE dbo.TrnGatePass SET EditUsed = 1 WHERE GatePassId = @GatePassId`, {
+    GatePassId: gatePassId,
+  });
+
+  return {
+    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_DELETED }],
+    responseObj: null,
+  };
+}

@@ -1,0 +1,25 @@
+{
+  "name": "vimpactcareapi-node",
+  "version": "1.0.0",
+  "description": "Vimpact Care Gate Pass API (Node.js) — parity with VimpactCareApi .NET",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "vercel-build": "echo 'No build step required'"
+  },
+  "dependencies": {
+    "@azure/storage-blob": "^12.27.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "jsonwebtoken": "^9.0.2",
+    "mssql": "^11.0.1",
+    "multer": "^1.4.5-lts.1",
+    "swagger-ui-express": "^5.0.1"
+  }
+}
