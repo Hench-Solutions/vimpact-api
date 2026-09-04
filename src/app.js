@@ -1,9 +1,9 @@
 import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
-import swaggerUi from 'swagger-ui-express';
 import { config } from './config/index.js';
 import { openApiSpec } from './config/openapi.js';
+import { swaggerHtml } from './swaggerHtml.js';
 import { getStorage } from './services/storage/index.js';
 import { errorHandler } from './middleware/error.js';
 import authRoutes from './routes/auth.js';
@@ -53,8 +53,11 @@ app.use(`/${config.photo.urlPrefix}`, async (req, res, next) => {
 });
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
+app.get('/openapi.json', (_req, res) => res.json(openApiSpec));
 app.get('/swagger/v1/swagger.json', (_req, res) => res.json(openApiSpec));
-app.use('/', swaggerUi.serve, swaggerUi.setup(openApiSpec, { customSiteTitle: 'Vimpact Gate API' }));
+app.get('/', (_req, res) => {
+  res.type('html').send(swaggerHtml('/openapi.json'));
+});
 
 app.use(errorHandler);
 

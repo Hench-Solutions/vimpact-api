@@ -1,7 +1,7 @@
 {
   "name": "vimpact-api",
   "version": "1.0.0",
-  "description": "Vimpact Care Gate Pass API (Node.js) \u2014 parity with VimpactCareApi .NET",
+  "description": "Vimpact Care Gate Pass API (Node.js) — parity with VimpactCareApi .NET",
   "type": "module",
   "engines": {
     "node": ">=20"
@@ -19,7 +19,6 @@
     "express": "^4.21.2",
     "jsonwebtoken": "^9.0.2",
     "mssql": "^11.0.1",
-    "multer": "^1.4.5-lts.1",
-    "swagger-ui-express": "^5.0.1"
+    "multer": "^1.4.5-lts.1"
   }
 }
