@@ -1,7 +1,3 @@
-/**
- * Best-effort invoice field extraction from OCR text — port of InvoiceFieldParser.cs
- */
-
 const InvoiceKeyword = /(?:invoice|bill)\s*(?:no\.?|number|#)?/i;
 const IdToken = /\b([A-Za-z0-9][A-Za-z0-9/-]{1,19})\b/g;
 const NumericDatePattern = /\b(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4})\b/;
@@ -29,7 +25,6 @@ function parseInvoiceNo(rawText) {
 }
 
 function tryParseDate(str, formats) {
-  // Minimal port of DateTime.TryParseExact for the formats we care about
   const cleaned = str.trim();
 
   // Text month: d-MMM-yyyy / d MMM yyyy / etc.

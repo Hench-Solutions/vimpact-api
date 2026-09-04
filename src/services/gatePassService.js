@@ -288,6 +288,21 @@ export async function deleteGatePass(gatePassId, guardId) {
     };
   }
 
+  const photos = await query(
+    `SELECT FilePath FROM dbo.TrnGatePassPhoto WHERE GatePassId = @GatePassId AND IsActive = 1`,
+    { GatePassId: gatePassId },
+  );
+  const storage = getStorage();
+  for (const row of photos.recordset || []) {
+    if (row.FilePath) {
+      try {
+        await storage.deleteByRelativePath(row.FilePath);
+      } catch (err) {
+        console.warn('[storage] delete failed:', row.FilePath, err?.message);
+      }
+    }
+  }
+
   const rows = await execute(
     `UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE GatePassId = @GatePassId;
      UPDATE dbo.TrnGatePass SET IsActive = 0 WHERE GatePassId = @GatePassId;`,
@@ -332,6 +347,13 @@ export async function deletePhoto(gatePassId, photoId, guardId) {
       errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Photo not found.' }],
       responseObj: null,
     };
+  }
+
+  const storage = getStorage();
+  try {
+    await storage.deleteByRelativePath(filePath);
+  } catch (err) {
+    console.warn('[storage] delete failed:', filePath, err?.message);
   }
 
   await execute(`UPDATE dbo.TrnGatePass SET EditUsed = 1 WHERE GatePassId = @GatePassId`, {

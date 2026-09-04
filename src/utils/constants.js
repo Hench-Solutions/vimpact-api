@@ -16,9 +16,9 @@ export const MSG_MOBILE_NOT_FOUND =
 export const MSG_PIN_ALREADY_SET = 'PIN already set for this account.';
 export const MSG_INCORRECT_PIN = 'Incorrect PIN.';
 
-/** Matches .NET ClaimTypes.NameIdentifier */
+/** ClaimTypes.NameIdentifier URI — required for JWT interchange with the .NET API. */
 export const CLAIM_NAME_ID =
   'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/nameidentifier';
-/** Matches .NET ClaimTypes.Name */
+/** ClaimTypes.Name URI — required for JWT interchange with the .NET API. */
 export const CLAIM_NAME =
   'http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name';

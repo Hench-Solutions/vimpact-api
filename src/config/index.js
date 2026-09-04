@@ -24,28 +24,28 @@ function requireEnv(key) {
 const dbConnect = requireEnv('DB_CONNECT');
 const jwtSecret = requireEnv('JWT_SECRET');
 
-const photoStoragePath = env('PHOTO_STORAGE_PATH', 'wwwroot/gatepass');
+const photoStoragePath = env('PHOTO_STORAGE_PATH', '.data/gatepass');
 const resolvedPhotoPath = path.isAbsolute(photoStoragePath)
   ? photoStoragePath
   : path.resolve(projectRoot, photoStoragePath);
 
-/** URL prefix under which photos are served, e.g. "gatepass" from wwwroot/gatepass */
+// Last path segment becomes the public URL prefix (/gatepass/**).
 const urlPrefix = photoStoragePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'gatepass';
 
 const photoProvider = env('PHOTO_STORAGE_PROVIDER', 'local').toLowerCase();
 if (!['local', 'azure'].includes(photoProvider)) {
   throw new Error(`PHOTO_STORAGE_PROVIDER must be "local" or "azure" (got "${photoProvider}").`);
 }
-if (photoProvider === 'azure' && !env('AZURE_STORAGE_CONNECTION_STRING')) {
-  throw new Error('AZURE_STORAGE_CONNECTION_STRING is required when PHOTO_STORAGE_PROVIDER=azure.');
+
+const azureConnectionString = env('AZURE_STORAGE_CONNECTION_STRING', '');
+if (photoProvider === 'azure' && !azureConnectionString) {
+  throw new Error(
+    'AZURE_STORAGE_CONNECTION_STRING is required when PHOTO_STORAGE_PROVIDER=azure.',
+  );
 }
 
-/**
- * Documented env vars (parity with .NET AppSettings / ConnectionStrings / launchSettings).
- * Node-only extras: PHOTO_STORAGE_PROVIDER, AZURE_*, PORT, NODE_ENV, CORS_ORIGIN.
- */
 export const config = {
-  port: Number(env('PORT', '5035')),
+  port: Number(env('PORT', '8000')),
   nodeEnv: env('NODE_ENV', 'development'),
   dbConnect,
   jwt: {
@@ -58,7 +58,7 @@ export const config = {
     provider: photoProvider,
     storagePath: resolvedPhotoPath,
     urlPrefix,
-    azureConnectionString: env('AZURE_STORAGE_CONNECTION_STRING', ''),
+    azureConnectionString,
     azureContainer: env('AZURE_STORAGE_CONTAINER', 'gatepass'),
   },
   googleVisionApiKey: env('GOOGLE_VISION_API_KEY', ''),

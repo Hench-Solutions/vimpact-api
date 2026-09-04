@@ -2,15 +2,12 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { config } from '../../config/index.js';
 
-/**
- * Local disk storage — parity with .NET wwwroot/gatepass.
- * Writes under PHOTO_STORAGE_PATH; reads via wwwroot + relative URL path.
- * On Vercel this is ephemeral; use azure in production.
- */
+/** Local disk under PHOTO_STORAGE_PATH (default `.data/gatepass`, created on demand). */
 export function createLocalStorage() {
   const root = config.photo.storagePath;
   const prefix = config.photo.urlPrefix;
-  const wwwRoot = path.dirname(root);
+  // /gatepass/... URL → {dirname(root)}/gatepass/...
+  const storageParent = path.dirname(root);
 
   return {
     name: 'local',
@@ -24,8 +21,22 @@ export function createLocalStorage() {
       return `/${prefix}/${gatePassNo}/${fileName}`;
     },
     async readByRelativePath(relativePath) {
-      const diskPath = path.join(wwwRoot, relativePath.replace(/^\/+/, '').replace(/\//g, path.sep));
+      const diskPath = path.join(
+        storageParent,
+        relativePath.replace(/^\/+/, '').replace(/\//g, path.sep),
+      );
       return fs.readFile(diskPath);
+    },
+    async deleteByRelativePath(relativePath) {
+      const diskPath = path.join(
+        storageParent,
+        relativePath.replace(/^\/+/, '').replace(/\//g, path.sep),
+      );
+      try {
+        await fs.unlink(diskPath);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') throw err;
+      }
     },
     async exists(relativePath) {
       try {

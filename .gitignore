@@ -2,8 +2,8 @@ node_modules/
 .env
 .env.local
 .env.*.local
-wwwroot/gatepass/**
-!wwwroot/gatepass/.gitkeep
+.data/
+uploads/
 .vercel
 *.log
 .DS_Store

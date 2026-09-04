@@ -1,4 +1,3 @@
-/** Global exception handler — same envelope as .NET UseExceptionHandler. */
 export function errorHandler(err, _req, res, _next) {
   console.error(err);
   const msg = err?.message || 'An unexpected error occurred.';

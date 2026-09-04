@@ -1,8 +1,5 @@
 import { config } from '../config/index.js';
 
-/**
- * Google Cloud Vision DOCUMENT_TEXT_DETECTION — port of OcrService.cs
- */
 export async function extractText(imageBytes) {
   if (!config.googleVisionApiKey?.trim()) {
     return { rawText: null, error: "OCR isn't configured yet - no Google Vision API key set." };

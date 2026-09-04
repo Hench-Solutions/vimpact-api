@@ -1,9 +1,6 @@
 import crypto from 'node:crypto';
 
-/**
- * Matches .NET Convert.ToHexString(SHA256(...)) — uppercase hex.
- * PIN: `${mobile}:${pin}`  Password: `${username}:${password}`
- */
+/** Uppercase hex SHA-256 — matches Convert.ToHexString for interchangeable PIN/password hashes. */
 export function sha256HexUpper(input) {
   return crypto.createHash('sha256').update(input, 'utf8').digest('hex').toUpperCase();
 }

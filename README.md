@@ -1,15 +1,15 @@
 # Vimpact Care API (Node.js)
 
-Node.js / Express port of [`vimpactcareapi`](../vimpactcareapi) (.NET 9) with the same routes, response envelope, JWT claims, PIN/password hashing, SQL, and OCR behavior — ready for local use and Vercel.
+Node.js / Express port of [`vimpactcareapi`](../vimpactcareapi) (.NET 9) with the same routes, response envelope, JWT claims, PIN/password hashing, SQL, and OCR behavior.
 
-Frontends (`vimpactapp`, `guard-pwa`) can point `VITE_API_URL` at this service with no client changes.
+The app is host-agnostic: configure storage and secrets via env vars and run it on any Node host. Frontends (`vimpactapp`, `guard-pwa`) can point `VITE_API_URL` at this service with no client changes.
 
 ## Requirements
 
 - Node.js **20+**
 - SQL Server (same database / schema as the .NET API)
 - Optional: Google Cloud Vision API key (OCR)
-- Optional: Azure Blob Storage (recommended photo storage on Vercel)
+- Optional: Azure Blob Storage (recommended wherever local disk is ephemeral or not shared)
 
 ## Quick start (local)
 
@@ -22,12 +22,12 @@ npm install
 npm run dev
 ```
 
-API listens on `http://localhost:5035` by default (Swagger UI at `/`).
+API listens on `http://localhost:8000` by default (Swagger UI at `/`).
 
 Set frontends:
 
 ```bash
-VITE_API_URL=http://localhost:5035
+VITE_API_URL=http://localhost:8000
 ```
 
 ## Endpoint map (.NET → Node)
@@ -43,11 +43,11 @@ VITE_API_URL=http://localhost:5035
 | `GET` | `/v1/GatePass/{id}/photos` | Anonymous | Photo URLs |
 | `POST` | `/v1/GatePass/ocr` | Anonymous | Google Vision OCR |
 | `POST` | `/v1/GatePass/invoice` | Anonymous | Manual invoice save |
-| `GET` | `/gatepass/**` | Public | Static / stored photos |
+| `GET` | `/gatepass/**` | Public | Photos (local disk or Azure Blob proxy) |
 | `GET` | `/` | — | Swagger UI |
 | `GET` | `/health` | — | Liveness |
 
-Response envelope (camelCase, same as ASP.NET System.Text.Json):
+Response envelope (camelCase):
 
 ```json
 {
@@ -56,36 +56,46 @@ Response envelope (camelCase, same as ASP.NET System.Text.Json):
 }
 ```
 
-HTTP status follows the .NET `ApiActionFilter`: `0→200`, `1→204`, `401→401`, `644→400`, other→`422`.
+HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`422`.
 
 ## Auth compatibility
 
 - JWT: HS256, same issuer/audience/expiry env names as .NET `AppSettings`
 - Claims use .NET `ClaimTypes.NameIdentifier` / `Name` URIs so tokens are interchangeable if `JWT_SECRET` matches
-- PIN hash: `SHA256(`${mobile}:${pin}`)` → **uppercase** hex (matches `Convert.ToHexString`)
+- PIN hash: `SHA256(`${mobile}:${pin}`)` → **uppercase** hex
 - Password hash: `SHA256(`${username}:${password}`)` → uppercase hex
 
 ## Photo storage
 
 | Provider | Env | Use when |
 |----------|-----|----------|
-| `local` (default) | `PHOTO_STORAGE_PATH=wwwroot/gatepass` | Local/dev — same layout as .NET |
-| `azure` | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_STORAGE_CONTAINER` | **Vercel production** (persistent) |
+| `local` (default) | `PHOTO_STORAGE_PATH=.data/gatepass` | Durable local disk; dir created at runtime |
+| `azure` | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_STORAGE_CONTAINER` | Shared / cloud hosts without durable local disk |
 
-DB still stores relative paths like `/gatepass/{GatePassNo}/1.jpg`. The API serves them at that URL from local disk or Azure Blob.
+DB stores relative paths like `/gatepass/{GatePassNo}/1.jpg`. Clients resolve them as `{API_BASE}/gatepass/...`. The API streams bytes from local disk or Azure Blob at that URL.
 
-### Vercel caveat
+Set provider explicitly for each environment — there is no host auto-detection in app code.
 
-Serverless filesystem is **ephemeral**. With `PHOTO_STORAGE_PROVIDER=local` on Vercel, uploads may disappear between invocations. Use **`azure`** for production photo storage.
+### Azure Blob setup
 
-SQL Server: ensure the host allows connections from Vercel egress (firewall / Azure SQL firewall rules). Cold starts + long OCR calls: function `maxDuration` is set to 60s in `vercel.json`.
+1. Create a Storage account and a blob container (default name `gatepass`).
+2. Copy **Access key → Connection string**.
+3. Set:
 
-## Vercel deploy
+```
+PHOTO_STORAGE_PROVIDER=azure
+AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...;EndpointSuffix=core.windows.net
+AZURE_STORAGE_CONTAINER=gatepass
+```
 
-1. Push this folder (or monorepo root with Root Directory = `vimpact-api`) to GitHub.
-2. Import in Vercel → Framework Preset: Other.
-3. Set environment variables from `.env.example` (never commit secrets).
-4. Prefer:
+Multipart uploads write to Blob; `GET /gatepass/**` streams the blob so existing frontends keep working.
+
+## Deploy (example: Vercel)
+
+`vercel.json` is optional deploy config (rewrites + `maxDuration`). App behavior is still driven only by env vars.
+
+1. Set Root Directory to `vimpact-api` (or deploy this folder).
+2. Configure env vars from `.env.example`. For serverless / ephemeral FS, use Azure:
 
 ```
 PHOTO_STORAGE_PROVIDER=azure
@@ -96,26 +106,8 @@ JWT_SECRET=...
 GOOGLE_VISION_API_KEY=...
 ```
 
-5. Deploy. Point `VITE_API_URL` at the Vercel URL.
-
-`vercel.json` rewrites all traffic to `api/index.js` (Express app).
-
-## Matched vs intentional gaps
-
-**Matched**
-
-- All controller endpoints, modes, multipart field names (`Photos`, `Mode`, …)
-- Envelope + status codes frontends already unwrap
-- SQL queries (MERGE counter, soft deletes, invoice/OCR updates)
-- Google Vision `DOCUMENT_TEXT_DETECTION` + invoice field heuristics
-- CORS allow-all (or configure `CORS_ORIGIN`)
-- Swagger at `/`
-
-**Intentional / documented differences**
-
-- Photo backend can be Azure Blob on Vercel (local disk remains default for parity with .NET)
-- No HTTPS redirect middleware (TLS terminated by Vercel / reverse proxy)
-- Swagger UI is Express-hosted OpenAPI rather than Swashbuckle (same docs surface)
+3. Allow SQL Server connections from the host’s egress IPs.
+4. Point `VITE_API_URL` at the deployed API URL.
 
 ## Scripts
 
@@ -128,7 +120,7 @@ GOOGLE_VISION_API_KEY=...
 
 ```
 vimpact-api/
-  api/index.js              Vercel serverless entry (thin)
+  api/index.js              Serverless-style entry (thin Express export)
   src/
     app.js                  Express app
     server.js               Local listener (npm run dev / start)
@@ -139,8 +131,8 @@ vimpact-api/
       storage/              local | azure photo adapters
     db/                     mssql pool + query helpers
     utils/                  constants, crypto, response envelope
-  wwwroot/gatepass/         Local photo uploads (gitignored contents)
-  vercel.json
+  .data/gatepass/           Local photo uploads (runtime; gitignored)
+  vercel.json               Optional platform deploy config
   package.json
   .env.example
 ```

@@ -6,18 +6,8 @@ let storage = null;
 
 export function getStorage() {
   if (storage) return storage;
-
-  if (config.photo.provider === 'azure') {
-    storage = createAzureStorage();
-  } else {
-    // On Vercel without azure, prefer /tmp so writes succeed in the sandbox FS
-    if (process.env.VERCEL && config.photo.provider === 'local') {
-      console.warn(
-        '[storage] PHOTO_STORAGE_PROVIDER=local on Vercel is ephemeral. Prefer azure for production photo storage.',
-      );
-    }
-    storage = createLocalStorage();
-  }
+  storage =
+    config.photo.provider === 'azure' ? createAzureStorage() : createLocalStorage();
   return storage;
 }
 

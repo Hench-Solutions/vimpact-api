@@ -2,8 +2,8 @@ import sql from 'mssql';
 import { config } from '../config/index.js';
 
 /**
- * Parse ADO.NET-style connection strings used by the .NET API into mssql config.
- * Example: Server=host;Database=db;User Id=u;Password=p;TrustServerCertificate=True;...
+ * Parse ADO.NET-style connection strings into mssql config
+ * (Server=…;Database=…;User Id=…;Password=…;TrustServerCertificate=…).
  */
 export function parseConnectionString(connStr) {
   if (!connStr) throw new Error('DB_CONNECT is not configured.');

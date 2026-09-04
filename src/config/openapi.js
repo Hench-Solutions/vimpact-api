@@ -1,4 +1,3 @@
-/** Minimal OpenAPI doc for Swagger UI (parity with .NET Swagger surface). */
 export const openApiSpec = {
   openapi: '3.0.1',
   info: {

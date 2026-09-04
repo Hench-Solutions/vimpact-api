@@ -6,8 +6,8 @@ import {
 } from './constants.js';
 
 /**
- * Mirrors .NET ApiActionFilter status mapping from ErrorObj.ErrorCode.
- * Frontends expect camelCase errorObj / responseObj (ASP.NET System.Text.Json default).
+ * Map ErrorObj.ErrorCode → HTTP status (0→200, 1→204, 401→401, 644→400, else→422).
+ * Body uses camelCase errorObj / responseObj for existing clients.
  */
 export function sendEnvelope(res, { errorObj = [], responseObj = null } = {}) {
   const first = errorObj[0];

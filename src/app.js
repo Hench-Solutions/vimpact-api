@@ -24,12 +24,11 @@ app.use(
 app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
-// Versioned API (matches [Route("v{version:apiVersion}/[controller]")])
 app.use('/v1/Auth', authRoutes);
 app.use('/v1/User', userRoutes);
 app.use('/v1/GatePass', gatePassRoutes);
 
-// Serve gate-pass photos at /gatepass/** (parity with ASP.NET UseStaticFiles wwwroot)
+// Stream photos from local disk or Azure Blob at /gatepass/** (DB stores relative paths).
 app.use(`/${config.photo.urlPrefix}`, async (req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') return next();
   try {
@@ -55,8 +54,6 @@ app.use(`/${config.photo.urlPrefix}`, async (req, res, next) => {
 
 app.get('/health', (_req, res) => res.json({ ok: true }));
 app.get('/swagger/v1/swagger.json', (_req, res) => res.json(openApiSpec));
-
-// Swagger UI at root — same as .NET RoutePrefix = ""
 app.use('/', swaggerUi.serve, swaggerUi.setup(openApiSpec, { customSiteTitle: 'Vimpact Gate API' }));
 
 app.use(errorHandler);

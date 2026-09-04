@@ -20,7 +20,6 @@ const upload = multer({
 
 const router = Router();
 
-// Write surface: Add / Delete / DeletePhoto (JWT required)
 router.post('/', requireAuth, upload.any(), async (req, res, next) => {
   try {
     const mode = req.body?.Mode ?? req.body?.mode;
@@ -65,7 +64,7 @@ router.get('/list', requireAuth, async (req, res, next) => {
   }
 });
 
-// Anonymous — office app has no guard JWT
+// Office app has no guard JWT
 router.get('/all', async (req, res, next) => {
   try {
     return sendEnvelope(res, await listAll());
