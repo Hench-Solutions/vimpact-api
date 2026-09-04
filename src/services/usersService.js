@@ -1,4 +1,4 @@
-import { query, queryFirst, execute, executeScalar } from '../db.js';
+import { query, queryFirst, execute, executeScalar } from '../db/index.js';
 import { hashPassword } from '../utils/crypto.js';
 import {
   SUCCESS,

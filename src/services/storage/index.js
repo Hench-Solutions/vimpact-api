@@ -1,4 +1,4 @@
-import { config } from '../config.js';
+import { config } from '../../config/index.js';
 import { createLocalStorage } from './local.js';
 import { createAzureStorage } from './azure.js';
 

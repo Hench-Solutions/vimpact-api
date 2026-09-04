@@ -1,5 +1,5 @@
 import { BlobServiceClient } from '@azure/storage-blob';
-import { config } from '../config.js';
+import { config } from '../../config/index.js';
 
 /**
  * Azure Blob storage for Vercel (persistent). Blob key mirrors relative URL path

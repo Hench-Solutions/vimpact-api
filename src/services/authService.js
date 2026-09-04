@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
-import { queryFirst, execute } from '../db.js';
-import { config } from '../config.js';
+import { queryFirst, execute } from '../db/index.js';
+import { config } from '../config/index.js';
 import { hashPin } from '../utils/crypto.js';
 import {
   CLAIM_NAME,

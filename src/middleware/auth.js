@@ -1,5 +1,5 @@
 import jwt from 'jsonwebtoken';
-import { config } from '../config.js';
+import { config } from '../config/index.js';
 import { CLAIM_NAME, CLAIM_NAME_ID, UNAUTHORIZED, MSG_UNAUTHORIZED } from '../utils/constants.js';
 import { fail } from '../utils/response.js';
 

@@ -1,6 +1,6 @@
 import path from 'node:path';
-import { query, queryFirst, execute, executeScalar } from '../db.js';
-import { getStorage } from '../storage/index.js';
+import { query, queryFirst, execute, executeScalar } from '../db/index.js';
+import { getStorage } from './storage/index.js';
 import { extractText } from './ocrService.js';
 import { parseInvoiceFields } from './invoiceParser.js';
 import {

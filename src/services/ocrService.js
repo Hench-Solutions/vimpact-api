@@ -1,4 +1,4 @@
-import { config } from '../config.js';
+import { config } from '../config/index.js';
 
 /**
  * Google Cloud Vision DOCUMENT_TEXT_DETECTION — port of OcrService.cs

@@ -127,10 +127,20 @@ GOOGLE_VISION_API_KEY=...
 ## Project layout
 
 ```
-api/index.js          Vercel serverless entry
-src/app.js            Express app
-src/server.js         Local listener
-src/routes/           Auth, User, GatePass
-src/services/         Business + OCR + invoice parser
-src/storage/          local | azure adapters
+vimpact-api/
+  api/index.js              Vercel serverless entry (thin)
+  src/
+    app.js                  Express app
+    server.js               Local listener (npm run dev / start)
+    config/                 Env loading + OpenAPI spec
+    middleware/             Auth + error handler
+    routes/                 Auth, User, GatePass
+    services/               Business + OCR + invoice parser
+      storage/              local | azure photo adapters
+    db/                     mssql pool + query helpers
+    utils/                  constants, crypto, response envelope
+  wwwroot/gatepass/         Local photo uploads (gitignored contents)
+  vercel.json
+  package.json
+  .env.example
 ```

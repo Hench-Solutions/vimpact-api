@@ -2,12 +2,13 @@ import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import swaggerUi from 'swagger-ui-express';
-import { config } from './config.js';
-import { initStorage, getStorage } from './storage/index.js';
+import { config } from './config/index.js';
+import { openApiSpec } from './config/openapi.js';
+import { initStorage, getStorage } from './services/storage/index.js';
+import { errorHandler } from './middleware/error.js';
 import authRoutes from './routes/auth.js';
 import userRoutes from './routes/user.js';
 import gatePassRoutes from './routes/gatePass.js';
-import { openApiSpec } from './openapi.js';
 
 const app = express();
 
@@ -58,15 +59,7 @@ app.get('/swagger/v1/swagger.json', (_req, res) => res.json(openApiSpec));
 // Swagger UI at root — same as .NET RoutePrefix = ""
 app.use('/', swaggerUi.serve, swaggerUi.setup(openApiSpec, { customSiteTitle: 'Vimpact Gate API' }));
 
-// Global exception handler — same envelope as .NET UseExceptionHandler
-app.use((err, _req, res, _next) => {
-  console.error(err);
-  const msg = err?.message || 'An unexpected error occurred.';
-  res.status(500).json({
-    errorObj: [{ errorCode: 500, errorMessage: msg }],
-    responseObj: null,
-  });
-});
+app.use(errorHandler);
 
 export async function createApp() {
   await initStorage();

@@ -12,3 +12,5 @@ dist/
 tmp/
 .idea/
 .vscode/
+*.pem
+.npm

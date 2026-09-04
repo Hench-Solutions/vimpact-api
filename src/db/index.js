@@ -1,5 +1,5 @@
 import sql from 'mssql';
-import { config } from './config.js';
+import { config } from '../config/index.js';
 
 /**
  * Parse ADO.NET-style connection strings used by the .NET API into mssql config.
