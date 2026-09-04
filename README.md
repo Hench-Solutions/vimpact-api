@@ -14,7 +14,7 @@ Frontends (`vimpactapp`, `guard-pwa`) can point `VITE_API_URL` at this service w
 ## Quick start (local)
 
 ```bash
-cd vimpactcareapi-node
+cd vimpact-api
 cp .env.example .env
 # Edit .env — set DB_CONNECT, JWT_SECRET, GOOGLE_VISION_API_KEY, etc.
 
@@ -82,7 +82,7 @@ SQL Server: ensure the host allows connections from Vercel egress (firewall / Az
 
 ## Vercel deploy
 
-1. Push this folder (or monorepo root with Root Directory = `vimpactcareapi-node`) to GitHub.
+1. Push this folder (or monorepo root with Root Directory = `vimpact-api`) to GitHub.
 2. Import in Vercel → Framework Preset: Other.
 3. Set environment variables from `.env.example` (never commit secrets).
 4. Prefer:
