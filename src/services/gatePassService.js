@@ -229,8 +229,7 @@ export async function runOcr(gatePassId) {
 
   await saveInvoiceRow(gatePassId, invoiceNo, invoiceDate, null, amount, status, rawText);
 
-  // AppService treats any non-null InvoiceObj as Success (even ocrStatus=failed).
-  // The "please enter manually" message from BLL is ignored when invoice != null.
+  // Match .NET: non-null InvoiceObj is Success even when ocrStatus=failed.
   return {
     errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SUCCESS }],
     responseObj: {

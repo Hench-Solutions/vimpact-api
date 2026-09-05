@@ -1,12 +1,23 @@
-import { config } from '../../config/index.js';
-import { createLocalStorage } from './local.js';
-import { createAzureStorage } from './azure.js';
+import { createS3Storage } from './s3.js';
 
 let storage = null;
 
+/** Absolute http(s) URLs (e.g. public S3) are fetched; relative paths use S3. */
 export function getStorage() {
   if (storage) return storage;
-  storage =
-    config.photo.provider === 'azure' ? createAzureStorage() : createLocalStorage();
+  const base = createS3Storage();
+  storage = {
+    ...base,
+    async readByRelativePath(path) {
+      if (/^https?:\/\//i.test(String(path || ''))) {
+        const res = await fetch(path);
+        if (!res.ok) {
+          throw Object.assign(new Error('Not found'), { code: 'ENOENT' });
+        }
+        return Buffer.from(await res.arrayBuffer());
+      }
+      return base.readByRelativePath(path);
+    },
+  };
   return storage;
 }

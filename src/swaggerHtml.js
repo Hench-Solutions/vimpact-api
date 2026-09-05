@@ -1,4 +1,3 @@
-/** Minimal Swagger UI page that loads assets from a CDN (host-agnostic). */
 export function swaggerHtml(specUrl = '/openapi.json') {
   const title = 'Vimpact Gate API';
   return `<!DOCTYPE html>

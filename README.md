@@ -2,14 +2,14 @@
 
 Node.js / Express port of [`vimpactcareapi`](../vimpactcareapi) (.NET 9) with the same routes, response envelope, JWT claims, PIN/password hashing, SQL, and OCR behavior.
 
-The app is host-agnostic: configure storage and secrets via env vars and run it on any Node host. Frontends (`vimpactapp`, `guard-pwa`) can point `VITE_API_URL` at this service with no client changes.
+Frontends (`vimpactapp`, `guard-pwa`) point `VITE_API_URL` at this service.
 
 ## Requirements
 
 - Node.js **20+**
 - SQL Server (same database / schema as the .NET API)
 - Optional: Google Cloud Vision API key (OCR)
-- Optional: Azure Blob Storage (recommended wherever local disk is ephemeral or not shared)
+- Photo storage: **AWS S3** (required; four `AWS_*` env vars)
 
 ## Quick start (local)
 
@@ -24,7 +24,7 @@ npm run dev
 
 API listens on `http://localhost:8000` by default (Swagger UI at `/`).
 
-Set frontends:
+Frontends:
 
 ```bash
 VITE_API_URL=http://localhost:8000
@@ -43,7 +43,7 @@ VITE_API_URL=http://localhost:8000
 | `GET` | `/v1/GatePass/{id}/photos` | Anonymous | Photo URLs |
 | `POST` | `/v1/GatePass/ocr` | Anonymous | Google Vision OCR |
 | `POST` | `/v1/GatePass/invoice` | Anonymous | Manual invoice save |
-| `GET` | `/gatepass/**` | Public | Photos (local disk or Azure Blob proxy) |
+| `GET` | `/gatepass/**` | Public | Photos (streams from S3) |
 | `GET` | `/` | — | Swagger UI |
 | `GET` | `/health` | — | Liveness |
 
@@ -61,53 +61,41 @@ HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`42
 ## Auth compatibility
 
 - JWT: HS256, same issuer/audience/expiry env names as .NET `AppSettings`
-- Claims use .NET `ClaimTypes.NameIdentifier` / `Name` URIs so tokens are interchangeable if `JWT_SECRET` matches
+- Claims use .NET `ClaimTypes.NameIdentifier` / `Name` URIs (tokens interchangeable if `JWT_SECRET` matches)
 - PIN hash: `SHA256(`${mobile}:${pin}`)` → **uppercase** hex
 - Password hash: `SHA256(`${username}:${password}`)` → uppercase hex
 
 ## Photo storage
 
-| Provider | Env | Use when |
-|----------|-----|----------|
-| `local` (default) | `PHOTO_STORAGE_PATH=.data/gatepass` | Durable local disk; dirs created only on upload |
-| `azure` | `AZURE_STORAGE_CONNECTION_STRING`, `AZURE_STORAGE_CONTAINER` | Shared / cloud hosts without durable local disk |
-
-DB stores relative paths like `/gatepass/{GatePassNo}/1.jpg`. Clients resolve them as `{API_BASE}/gatepass/...`. The API streams bytes from local disk or Azure Blob at that URL.
-
-Set provider explicitly for each environment — there is no host auto-detection in app code.
-
-### Azure Blob setup
-
-1. Create a Storage account and a blob container (default name `gatepass`).
-2. Copy **Access key → Connection string**.
-3. Set:
+Photos are stored in **AWS S3 only**. Required env vars:
 
 ```
-PHOTO_STORAGE_PROVIDER=azure
-AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=...;AccountKey=...;EndpointSuffix=core.windows.net
-AZURE_STORAGE_CONTAINER=gatepass
+AWS_ACCESS_KEY_ID=...
+AWS_SECRET_ACCESS_KEY=...
+AWS_REGION=ap-south-1
+AWS_S3_BUCKET=your-bucket
 ```
 
-Multipart uploads write to Blob; `GET /gatepass/**` streams the blob so existing frontends keep working.
+DB stores relative paths like `/gatepass/{GatePassNo}/1.jpg` (unchanged Guard/office contract). Clients resolve them as `{API_BASE}/gatepass/...`. Uploads write S3 keys `gatepass/{No}/{file}`; `GET /gatepass/**` streams bytes from S3. The photos list API returning `"url": "/gatepass/..."` is expected — relative DB paths, not absolute S3 URLs.
+
+### One-time sync (existing wwwroot → S3)
+
+Upload local `wwwroot/gatepass` so object keys match DB paths:
+
+```bash
+# From the folder that contains the gatepass/ directory (e.g. wwwroot):
+aws s3 sync ./gatepass "s3://$AWS_S3_BUCKET/gatepass" --region "$AWS_REGION"
+```
+
+Resulting keys: `gatepass/{GatePassNo}/1.jpg`, etc. No DB changes needed.
 
 ## Deploy (example: Vercel)
 
-`vercel.json` is optional deploy config (rewrites + `maxDuration`). App behavior is still driven only by env vars.
-
-1. Set Root Directory to `vimpact-api` (or deploy this folder).
-2. Configure env vars from `.env.example`. For serverless / ephemeral FS, use Azure:
-
-```
-PHOTO_STORAGE_PROVIDER=azure
-AZURE_STORAGE_CONNECTION_STRING=...
-AZURE_STORAGE_CONTAINER=gatepass
-DB_CONNECT=...
-JWT_SECRET=...
-GOOGLE_VISION_API_KEY=...
-```
-
+1. Set Root Directory to `vimpact-api`.
+2. Set the four `AWS_*` vars (see `.env.example`). No `PHOTO_STORAGE_PROVIDER` needed.
 3. Allow SQL Server connections from the host’s egress IPs.
 4. Point `VITE_API_URL` at the deployed API URL.
+5. One-time: sync existing photos to S3 (above).
 
 ## Scripts
 
@@ -120,19 +108,16 @@ GOOGLE_VISION_API_KEY=...
 
 ```
 vimpact-api/
-  api/index.js              Serverless-style entry (thin Express export)
+  api/index.js              Serverless-style entry
   src/
     app.js                  Express app
-    server.js               Local listener (npm run dev / start)
-    config/                 Env loading + OpenAPI spec
-    middleware/             Auth + error handler
+    server.js               Local listener
+    config/                 Env + OpenAPI
+    middleware/             Auth + errors
     routes/                 Auth, User, GatePass
-    services/               Business + OCR + invoice parser
-      storage/              local | azure photo adapters
-    db/                     mssql pool + query helpers
-    utils/                  constants, crypto, response envelope
-  .data/gatepass/           Local photo uploads (runtime; gitignored)
-  vercel.json               Optional platform deploy config
-  package.json
+    services/               Business + OCR + storage (S3)
+    db/                     mssql pool
+    utils/                  constants, crypto, envelope
+  vercel.json               Optional deploy config
   .env.example
 ```

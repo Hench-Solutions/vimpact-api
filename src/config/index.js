@@ -24,25 +24,18 @@ function requireEnv(key) {
 const dbConnect = requireEnv('DB_CONNECT');
 const jwtSecret = requireEnv('JWT_SECRET');
 
-const photoStoragePath = env('PHOTO_STORAGE_PATH', '.data/gatepass');
-const resolvedPhotoPath = path.isAbsolute(photoStoragePath)
-  ? photoStoragePath
-  : path.resolve(projectRoot, photoStoragePath);
+// Public URL prefix for photos (/gatepass/**). DB stores relative paths under this.
+const urlPrefix = 'gatepass';
 
-// Last path segment becomes the public URL prefix (/gatepass/**).
-const urlPrefix = photoStoragePath.replace(/\\/g, '/').split('/').filter(Boolean).pop() || 'gatepass';
-
-const photoProvider = env('PHOTO_STORAGE_PROVIDER', 'local').toLowerCase();
-if (!['local', 'azure'].includes(photoProvider)) {
-  throw new Error(`PHOTO_STORAGE_PROVIDER must be "local" or "azure" (got "${photoProvider}").`);
-}
-
-const azureConnectionString = env('AZURE_STORAGE_CONNECTION_STRING', '');
-if (photoProvider === 'azure' && !azureConnectionString) {
+const s3Bucket = requireEnv('AWS_S3_BUCKET');
+const s3Region = env('AWS_REGION', env('AWS_S3_REGION'));
+if (!s3Region) {
   throw new Error(
-    'AZURE_STORAGE_CONNECTION_STRING is required when PHOTO_STORAGE_PROVIDER=azure.',
+    'Missing required env var AWS_REGION (or AWS_S3_REGION). Copy .env.example to .env and set values (see README).',
   );
 }
+const s3AccessKeyId = requireEnv('AWS_ACCESS_KEY_ID');
+const s3SecretAccessKey = requireEnv('AWS_SECRET_ACCESS_KEY');
 
 export const config = {
   port: Number(env('PORT', '8000')),
@@ -55,11 +48,11 @@ export const config = {
     expiryMinutes: Number(env('JWT_EXPIRY_MINUTES', '720')),
   },
   photo: {
-    provider: photoProvider,
-    storagePath: resolvedPhotoPath,
     urlPrefix,
-    azureConnectionString,
-    azureContainer: env('AZURE_STORAGE_CONTAINER', 'gatepass'),
+    s3Bucket,
+    s3Region,
+    s3AccessKeyId,
+    s3SecretAccessKey,
   },
   googleVisionApiKey: env('GOOGLE_VISION_API_KEY', ''),
   corsOrigin: env('CORS_ORIGIN', '*'),

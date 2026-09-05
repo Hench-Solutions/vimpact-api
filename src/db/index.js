@@ -44,10 +44,7 @@ function parseServerAndPort(raw) {
   return { server: host, port };
 }
 
-/**
- * Normalize env-pasted connection strings: trim, drop BOM, strip outer quotes.
- * Vercel/dashboard stores values literally — outer quotes from local .env must not be included.
- */
+/** Trim, drop BOM, strip outer quotes (dashboards store values literally). */
 function normalizeConnectionString(connStr) {
   let s = String(connStr ?? '')
     .replace(/^\uFEFF/, '')
@@ -61,10 +58,7 @@ function normalizeConnectionString(connStr) {
   return s;
 }
 
-/**
- * Parse ADO.NET-style connection strings into mssql config
- * (Server=…;Database=…;User Id=…;Password=…;TrustServerCertificate=…;Encrypt=…).
- */
+/** Parse ADO.NET-style connection strings into mssql config. */
 export function parseConnectionString(connStr) {
   if (!connStr) throw new Error('DB_CONNECT is not configured.');
 

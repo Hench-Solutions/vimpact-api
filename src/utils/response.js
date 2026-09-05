@@ -5,10 +5,7 @@ import {
   VALIDATION_ERROR,
 } from './constants.js';
 
-/**
- * Map ErrorObj.ErrorCode → HTTP status (0→200, 1→204, 401→401, 644→400, else→422).
- * Body uses camelCase errorObj / responseObj for existing clients.
- */
+/** Map ErrorCode → HTTP status: 0→200, 1→204, 401→401, 644→400, else→422. */
 export function sendEnvelope(res, { errorObj = [], responseObj = null } = {}) {
   const first = errorObj[0];
   let status = 200;
