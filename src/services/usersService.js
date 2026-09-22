@@ -9,7 +9,6 @@ import {
   MSG_SUCCESS,
   MSG_NO_RECORDS,
   MSG_SAVED,
-  MSG_SERVER_ERROR,
 } from '../utils/constants.js';
 
 const VALID_ROLES = ['Admin', 'OfficeStaff', 'Guard'];
