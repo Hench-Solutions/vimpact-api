@@ -18,8 +18,8 @@ cd vimpact-api
 cp .env.example .env
 # Edit .env — set DB_CONNECT, JWT_SECRET, GOOGLE_VISION_API_KEY, etc.
 
-npm install
-npm run dev
+bun install
+bun run dev
 ```
 
 API listens on `http://localhost:8000` by default (Swagger UI at `/`).
@@ -32,27 +32,27 @@ VITE_API_URL=http://localhost:8000
 
 ## Endpoint map (.NET → Node)
 
-| Method | Path | Auth | Notes |
-|--------|------|------|--------|
-| `POST` | `/v1/Auth` | Anonymous | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin` |
-| `POST` | `/v1/User` | Anonymous | Mode: `Add` \| `Update` \| `Login` |
-| `GET` | `/v1/User/list` | Anonymous | Active users |
-| `POST` | `/v1/GatePass` | Bearer JWT | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto` |
-| `GET` | `/v1/GatePass/list` | Bearer JWT | Guard's own history |
-| `GET` | `/v1/GatePass/all` | Anonymous | Office view (all guards) |
-| `GET` | `/v1/GatePass/{id}/photos` | Anonymous | Photo URLs |
-| `POST` | `/v1/GatePass/ocr` | Anonymous | Google Vision OCR |
-| `POST` | `/v1/GatePass/invoice` | Anonymous | Manual invoice save |
-| `GET` | `/gatepass/**` | Public | Photos (streams from S3) |
-| `GET` | `/` | — | Swagger UI |
-| `GET` | `/health` | — | Liveness |
+| Method | Path                       | Auth       | Notes                                              |
+| ------ | -------------------------- | ---------- | -------------------------------------------------- |
+| `POST` | `/v1/Auth`                 | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`  |
+| `POST` | `/v1/User`                 | Anonymous  | Mode: `Add` \| `Update` \| `Login`                 |
+| `GET`  | `/v1/User/list`            | Anonymous  | Active users                                       |
+| `POST` | `/v1/GatePass`             | Bearer JWT | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto` |
+| `GET`  | `/v1/GatePass/list`        | Bearer JWT | Guard's own history                                |
+| `GET`  | `/v1/GatePass/all`         | Anonymous  | Office view (all guards)                           |
+| `GET`  | `/v1/GatePass/{id}/photos` | Anonymous  | Photo URLs                                         |
+| `POST` | `/v1/GatePass/ocr`         | Anonymous  | Google Vision OCR                                  |
+| `POST` | `/v1/GatePass/invoice`     | Anonymous  | Manual invoice save                                |
+| `GET`  | `/gatepass/**`             | Public     | Photos (streams from S3)                           |
+| `GET`  | `/`                        | —          | Swagger UI                                         |
+| `GET`  | `/health`                  | —          | Liveness                                           |
 
 Response envelope (camelCase):
 
 ```json
 {
   "errorObj": [{ "errorCode": 0, "errorMessage": "Record found." }],
-  "responseObj": { }
+  "responseObj": {}
 }
 ```
 
@@ -99,10 +99,10 @@ Resulting keys: `gatepass/{GatePassNo}/1.jpg`, etc. No DB changes needed.
 
 ## Scripts
 
-| Command | Description |
-|---------|-------------|
-| `npm run dev` | Watch mode local server |
-| `npm start` | Production local server |
+| Command       | Description             |
+| ------------- | ----------------------- |
+| `bun run dev` | Watch mode local server |
+| `bun start`   | Production local server |
 
 ## Project layout
 

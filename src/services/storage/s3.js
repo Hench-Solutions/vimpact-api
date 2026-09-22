@@ -4,6 +4,7 @@ import {
   GetObjectCommand,
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { config } from '../../config/index.js';
 import { contentTypeFor } from './contentType.js';
 
@@ -109,6 +110,40 @@ export function createS3Storage() {
       } catch (err) {
         if (isNotFound(err)) return;
         throw err;
+      }
+    },
+    async getUploadPresignedUrl(gatePassNo, fileName, contentType = 'image/jpeg', expiresInSeconds = 900) {
+      const safeNo = String(gatePassNo).replace(/[/\\]/g, '');
+      const safeName = String(fileName).replace(/[/\\]/g, '');
+      if (!safeNo || !safeName) {
+        throw Object.assign(new Error('Invalid photo path'), { code: 'ENOENT' });
+      }
+      const relativePath = `/${prefix}/${safeNo}/${safeName}`;
+      const key = keyFromPath(relativePath);
+      const command = new PutObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        ContentType: contentType || contentTypeFor(safeName),
+      });
+      const uploadUrl = await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+      return {
+        uploadUrl,
+        key,
+        relativePath,
+        fileName: safeName,
+      };
+    },
+    async getDownloadPresignedUrl(relativePath, expiresInSeconds = 86400) {
+      if (!relativePath) return null;
+      try {
+        const key = keyFromPath(relativePath);
+        const command = new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+        });
+        return await getSignedUrl(client, command, { expiresIn: expiresInSeconds });
+      } catch {
+        return relativePath;
       }
     },
   };

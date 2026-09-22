@@ -1,8 +1,8 @@
-import path from 'node:path';
-import { query, queryFirst, execute, executeScalar } from '../db/index.js';
-import { getStorage } from './storage/index.js';
-import { extractText } from './ocrService.js';
-import { parseInvoiceFields } from './invoiceParser.js';
+import path from "node:path";
+import { query, queryFirst, execute, executeScalar } from "../db/index.js";
+import { getStorage } from "./storage/index.js";
+import { extractText } from "./ocrService.js";
+import { parseInvoiceFields } from "./invoiceParser.js";
 import {
   SUCCESS,
   NO_RECORDS,
@@ -11,7 +11,7 @@ import {
   MSG_NO_RECORDS,
   MSG_SAVED,
   MSG_DELETED,
-} from '../utils/constants.js';
+} from "../utils/constants.js";
 
 function mapListItem(row) {
   return {
@@ -27,7 +27,7 @@ function mapListItem(row) {
     invoiceDate: row.InvoiceDate,
     vendorName: row.VendorName,
     amount: row.Amount != null ? Number(row.Amount) : null,
-    ocrStatus: row.OcrStatus || 'pending',
+    ocrStatus: row.OcrStatus || "pending",
   };
 }
 
@@ -66,6 +66,68 @@ async function addPhoto(gatePassId, filePath) {
   );
 }
 
+export async function initiateGatePass(guardId, photoCount = 1) {
+  const count = Math.max(1, Math.min(20, Number(photoCount) || 1));
+  const { gatePassId, gatePassNo } = await createGatePassRow(guardId);
+  const storage = getStorage();
+
+  const uploadUrls = [];
+  for (let i = 1; i <= count; i++) {
+    const fileName = `${i}.jpg`;
+    const up = await storage.getUploadPresignedUrl(
+      gatePassNo,
+      fileName,
+      "image/jpeg",
+    );
+    uploadUrls.push({
+      index: i,
+      fileName,
+      relativePath: up.relativePath,
+      uploadUrl: up.uploadUrl,
+    });
+  }
+
+  return {
+    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SUCCESS }],
+    responseObj: { gatePassId, gatePassNo, uploadUrls },
+  };
+}
+
+export async function completeGatePass(gatePassId, guardId, photos = []) {
+  const owner = await getOwnerGuardId(gatePassId);
+  if (owner == null) {
+    return {
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
+      ],
+      responseObj: null,
+    };
+  }
+  if (Number(owner) !== Number(guardId)) {
+    return {
+      errorObj: [
+        {
+          errorCode: BUSINESS_ERROR,
+          errorMessage: "This gate pass does not belong to you.",
+        },
+      ],
+      responseObj: null,
+    };
+  }
+
+  for (const item of photos) {
+    const relPath = typeof item === "string" ? item : item?.relativePath;
+    if (relPath) {
+      await addPhoto(gatePassId, relPath);
+    }
+  }
+
+  return {
+    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
+    responseObj: { gatePassId, status: "queued" },
+  };
+}
+
 export async function submitGatePass(guardId, photos) {
   const { gatePassId, gatePassNo } = await createGatePassRow(guardId);
   const storage = getStorage();
@@ -73,15 +135,19 @@ export async function submitGatePass(guardId, photos) {
   let i = 0;
   for (const photo of photos) {
     i += 1;
-    const ext = path.extname(photo.originalname || '') || '.jpg';
+    const ext = path.extname(photo.originalname || "") || ".jpg";
     const fileName = `${i}${ext}`;
-    const relativePath = await storage.writePhoto(gatePassNo, fileName, photo.buffer);
+    const relativePath = await storage.writePhoto(
+      gatePassNo,
+      fileName,
+      photo.buffer,
+    );
     await addPhoto(gatePassId, relativePath);
   }
 
   return {
     errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
-    responseObj: { gatePassId, gatePassNo, status: 'queued' },
+    responseObj: { gatePassId, gatePassNo, status: "queued" },
   };
 }
 
@@ -101,7 +167,18 @@ export async function listByGuard(guardId) {
      ORDER BY gp.CreatedAt DESC`,
     { GuardId: guardId },
   );
-  const items = (result.recordset || []).map(mapListItem);
+  const storage = getStorage();
+  const items = await Promise.all(
+    (result.recordset || []).map(async (row) => {
+      const item = mapListItem(row);
+      if (item.firstPhotoUrl && storage.getDownloadPresignedUrl) {
+        item.firstPhotoUrl = await storage.getDownloadPresignedUrl(
+          item.firstPhotoUrl,
+        );
+      }
+      return item;
+    }),
+  );
   return {
     errorObj: [
       items.length === 0
@@ -128,7 +205,18 @@ export async function listAll() {
     JOIN dbo.MstUser u ON u.UserId = gp.GuardId
     WHERE gp.IsActive = 1
     ORDER BY gp.CreatedAt DESC`);
-  const items = (result.recordset || []).map(mapListItem);
+  const storage = getStorage();
+  const items = await Promise.all(
+    (result.recordset || []).map(async (row) => {
+      const item = mapListItem(row);
+      if (item.firstPhotoUrl && storage.getDownloadPresignedUrl) {
+        item.firstPhotoUrl = await storage.getDownloadPresignedUrl(
+          item.firstPhotoUrl,
+        );
+      }
+      return item;
+    }),
+  );
   return {
     errorObj: [
       items.length === 0
@@ -146,10 +234,18 @@ export async function getPhotos(gatePassId) {
      ORDER BY PhotoId`,
     { GatePassId: gatePassId },
   );
-  const photos = (result.recordset || []).map((r) => ({
-    photoId: r.PhotoId,
-    url: r.Url,
-  }));
+  const storage = getStorage();
+  const photos = await Promise.all(
+    (result.recordset || []).map(async (r) => {
+      const signedUrl = storage.getDownloadPresignedUrl
+        ? await storage.getDownloadPresignedUrl(r.Url)
+        : r.Url;
+      return {
+        photoId: r.PhotoId,
+        url: signedUrl || r.Url,
+      };
+    }),
+  );
   return {
     errorObj: [
       photos.length === 0
@@ -160,7 +256,15 @@ export async function getPhotos(gatePassId) {
   };
 }
 
-async function saveInvoiceRow(gatePassId, invoiceNo, invoiceDate, vendorName, amount, ocrStatus, rawText) {
+async function saveInvoiceRow(
+  gatePassId,
+  invoiceNo,
+  invoiceDate,
+  vendorName,
+  amount,
+  ocrStatus,
+  rawText,
+) {
   return execute(
     `UPDATE dbo.TrnGatePass
      SET InvoiceNo = @InvoiceNo, InvoiceDate = @InvoiceDate, VendorName = @VendorName,
@@ -191,7 +295,7 @@ export async function runOcr(gatePassId) {
       errorObj: [
         {
           errorCode: BUSINESS_ERROR,
-          errorMessage: 'This gate pass has no uploaded documents to read.',
+          errorMessage: "This gate pass has no uploaded documents to read.",
         },
       ],
       responseObj: null,
@@ -207,7 +311,7 @@ export async function runOcr(gatePassId) {
       errorObj: [
         {
           errorCode: BUSINESS_ERROR,
-          errorMessage: 'The document file could not be found on the server.',
+          errorMessage: "The document file could not be found on the server.",
         },
       ],
       responseObj: null,
@@ -216,18 +320,28 @@ export async function runOcr(gatePassId) {
 
   const { rawText, error } = await extractText(imageBytes);
   if (error) {
-    await saveInvoiceRow(gatePassId, null, null, null, null, 'failed', error);
+    await saveInvoiceRow(gatePassId, null, null, null, null, "failed", error);
     return {
       errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: error }],
       responseObj: null,
     };
   }
 
-  const { invoiceNo, invoiceDate, amount } = parseInvoiceFields(rawText || '');
+  const { invoiceNo, invoiceDate, amount } = parseInvoiceFields(rawText || "");
   const status =
-    invoiceNo == null && invoiceDate == null && amount == null ? 'failed' : 'ok';
+    invoiceNo == null && invoiceDate == null && amount == null
+      ? "failed"
+      : "ok";
 
-  await saveInvoiceRow(gatePassId, invoiceNo, invoiceDate, null, amount, status, rawText);
+  await saveInvoiceRow(
+    gatePassId,
+    invoiceNo,
+    invoiceDate,
+    null,
+    amount,
+    status,
+    rawText,
+  );
 
   // Match .NET: non-null InvoiceObj is Success even when ocrStatus=failed.
   return {
@@ -243,21 +357,27 @@ export async function runOcr(gatePassId) {
   };
 }
 
-export async function saveInvoice(gatePassId, invoiceNo, invoiceDate, vendorName, amount) {
+export async function saveInvoice(
+  gatePassId,
+  invoiceNo,
+  invoiceDate,
+  vendorName,
+  amount,
+) {
   const rows = await saveInvoiceRow(
     gatePassId,
     invoiceNo ?? null,
     invoiceDate ?? null,
     vendorName ?? null,
     amount ?? null,
-    'manual',
+    "manual",
     null,
   );
   return {
     errorObj: [
       rows > 0
         ? { errorCode: SUCCESS, errorMessage: MSG_SAVED }
-        : { errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' },
+        : { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
     ],
     responseObj: null,
   };
@@ -274,14 +394,19 @@ export async function deleteGatePass(gatePassId, guardId) {
   const owner = await getOwnerGuardId(gatePassId);
   if (owner == null) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' }],
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
+      ],
       responseObj: null,
     };
   }
   if (Number(owner) !== Number(guardId)) {
     return {
       errorObj: [
-        { errorCode: BUSINESS_ERROR, errorMessage: 'This gate pass does not belong to you.' },
+        {
+          errorCode: BUSINESS_ERROR,
+          errorMessage: "This gate pass does not belong to you.",
+        },
       ],
       responseObj: null,
     };
@@ -297,7 +422,7 @@ export async function deleteGatePass(gatePassId, guardId) {
       try {
         await storage.deleteByRelativePath(row.FilePath);
       } catch (err) {
-        console.warn('[storage] delete failed:', row.FilePath, err?.message);
+        console.warn("[storage] delete failed:", row.FilePath, err?.message);
       }
     }
   }
@@ -312,7 +437,7 @@ export async function deleteGatePass(gatePassId, guardId) {
     errorObj: [
       rows > 0
         ? { errorCode: SUCCESS, errorMessage: MSG_DELETED }
-        : { errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' },
+        : { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
     ],
     responseObj: null,
   };
@@ -322,14 +447,19 @@ export async function deletePhoto(gatePassId, photoId, guardId) {
   const owner = await getOwnerGuardId(gatePassId);
   if (owner == null) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Gate pass not found.' }],
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
+      ],
       responseObj: null,
     };
   }
   if (Number(owner) !== Number(guardId)) {
     return {
       errorObj: [
-        { errorCode: BUSINESS_ERROR, errorMessage: 'This gate pass does not belong to you.' },
+        {
+          errorCode: BUSINESS_ERROR,
+          errorMessage: "This gate pass does not belong to you.",
+        },
       ],
       responseObj: null,
     };
@@ -343,7 +473,9 @@ export async function deletePhoto(gatePassId, photoId, guardId) {
 
   if (filePath == null) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Photo not found.' }],
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: "Photo not found." },
+      ],
       responseObj: null,
     };
   }
@@ -352,12 +484,15 @@ export async function deletePhoto(gatePassId, photoId, guardId) {
   try {
     await storage.deleteByRelativePath(filePath);
   } catch (err) {
-    console.warn('[storage] delete failed:', filePath, err?.message);
+    console.warn("[storage] delete failed:", filePath, err?.message);
   }
 
-  await execute(`UPDATE dbo.TrnGatePass SET EditUsed = 1 WHERE GatePassId = @GatePassId`, {
-    GatePassId: gatePassId,
-  });
+  await execute(
+    `UPDATE dbo.TrnGatePass SET EditUsed = 1 WHERE GatePassId = @GatePassId`,
+    {
+      GatePassId: gatePassId,
+    },
+  );
 
   return {
     errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_DELETED }],
