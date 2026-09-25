@@ -9,7 +9,7 @@ Frontends (`vimpactapp`, `guard-pwa`) point `VITE_API_URL` at this service.
 - Node.js **20+**
 - SQL Server (same database / schema as the .NET API)
 - Optional: Google Cloud Vision API key (OCR)
-- Photo storage: **AWS S3** (required; four `AWS_*` env vars)
+- Photo storage: **AWS S3** (lazy; four `AWS_*` env vars required only for upload/serve photos — listing works with `DB_CONNECT` + `JWT_SECRET`)
 
 ## Quick start (local)
 
@@ -67,7 +67,7 @@ HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`42
 
 ## Photo storage
 
-Photos are stored in **AWS S3 only**. Required env vars:
+Photos are stored in **AWS S3**. The API boots without AWS so `GET /v1/GatePass/all` and auth work with only `DB_CONNECT` + `JWT_SECRET`. Set these when uploading or serving photo bytes:
 
 ```
 AWS_ACCESS_KEY_ID=...
@@ -92,7 +92,7 @@ Resulting keys: `gatepass/{GatePassNo}/1.jpg`, etc. No DB changes needed.
 ## Deploy (example: Vercel)
 
 1. Set Root Directory to `vimpact-api`.
-2. Set the four `AWS_*` vars (see `.env.example`). No `PHOTO_STORAGE_PROVIDER` needed.
+2. Set the four `AWS_*` vars for photo upload/serve (optional for list-only). No `PHOTO_STORAGE_PROVIDER` needed.
 3. Allow SQL Server connections from the host’s egress IPs.
 4. Point `VITE_API_URL` at the deployed API URL.
 5. One-time: sync existing photos to S3 (above).

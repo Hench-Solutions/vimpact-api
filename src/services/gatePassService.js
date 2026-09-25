@@ -1,6 +1,6 @@
 import path from "node:path";
 import { query, queryFirst, execute, executeScalar } from "../db/index.js";
-import { getStorage } from "./storage/index.js";
+import { getStorage, tryGetStorage } from "./storage/index.js";
 import { extractText } from "./ocrService.js";
 import { parseInvoiceFields } from "./invoiceParser.js";
 import {
@@ -167,11 +167,12 @@ export async function listByGuard(guardId) {
      ORDER BY gp.CreatedAt DESC`,
     { GuardId: guardId },
   );
-  const storage = getStorage();
+  const storage = tryGetStorage();
   const items = await Promise.all(
     (result.recordset || []).map(async (row) => {
       const item = mapListItem(row);
-      if (item.firstPhotoUrl && storage.getDownloadPresignedUrl) {
+      // Without S3, keep DB relative paths (/gatepass/...) — same as .NET.
+      if (item.firstPhotoUrl && storage?.getDownloadPresignedUrl) {
         item.firstPhotoUrl = await storage.getDownloadPresignedUrl(
           item.firstPhotoUrl,
         );
@@ -205,11 +206,11 @@ export async function listAll() {
     JOIN dbo.MstUser u ON u.UserId = gp.GuardId
     WHERE gp.IsActive = 1
     ORDER BY gp.CreatedAt DESC`);
-  const storage = getStorage();
+  const storage = tryGetStorage();
   const items = await Promise.all(
     (result.recordset || []).map(async (row) => {
       const item = mapListItem(row);
-      if (item.firstPhotoUrl && storage.getDownloadPresignedUrl) {
+      if (item.firstPhotoUrl && storage?.getDownloadPresignedUrl) {
         item.firstPhotoUrl = await storage.getDownloadPresignedUrl(
           item.firstPhotoUrl,
         );
@@ -234,10 +235,10 @@ export async function getPhotos(gatePassId) {
      ORDER BY PhotoId`,
     { GatePassId: gatePassId },
   );
-  const storage = getStorage();
+  const storage = tryGetStorage();
   const photos = await Promise.all(
     (result.recordset || []).map(async (r) => {
-      const signedUrl = storage.getDownloadPresignedUrl
+      const signedUrl = storage?.getDownloadPresignedUrl
         ? await storage.getDownloadPresignedUrl(r.Url)
         : r.Url;
       return {

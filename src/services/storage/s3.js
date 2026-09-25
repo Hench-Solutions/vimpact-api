@@ -5,14 +5,16 @@ import {
   DeleteObjectCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { config } from '../../config/index.js';
+import { config, requireS3Config } from '../../config/index.js';
 import { contentTypeFor } from './contentType.js';
 
 /**
  * Object keys mirror DB/URL paths: gatepass/{No}/{file}
  * (same relative paths as .NET wwwroot).
+ * Call only after requireS3Config() / getStorage() — not at module load.
  */
 export function createS3Storage() {
+  requireS3Config();
   const bucket = config.photo.s3Bucket;
   const region = config.photo.s3Region;
   const client = new S3Client({

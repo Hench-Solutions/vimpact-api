@@ -1,7 +1,6 @@
 const InvoiceKeyword = /(?:invoice|bill)\s*(?:no\.?|number|#)?/i;
 const IdToken = /\b([A-Za-z0-9][A-Za-z0-9/-]{1,19})\b/g;
 const NumericDatePattern = /\b(\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4})\b/;
-const NumericDatePattern = /\b(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\b/;
 const TextMonthDatePattern =
   /\b(\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[-\s]\d{2,4})\b/i;
 const CurrencyAmountPattern = /\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g;
@@ -52,7 +51,6 @@ function tryParseDate(str, formats) {
 
   // Numeric: dd/MM/yyyy, dd-MM-yyyy, dd.MM.yyyy, short years
   const numeric = cleaned.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{2,4})$/);
-  const numeric = cleaned.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})$/);
   if (numeric && formats.some((f) => f.includes('dd') || f.includes('d/'))) {
     const day = Number(numeric[1]);
     const month = Number(numeric[2]) - 1;
