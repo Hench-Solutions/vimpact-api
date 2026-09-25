@@ -65,6 +65,19 @@ HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`42
 - PIN hash: `SHA256(`${mobile}:${pin}`)` → **uppercase** hex
 - Password hash: `SHA256(`${username}:${password}`)` → uppercase hex
 
+### Vercel JWT env (must match local / .NET)
+
+Set these on the `vimpact-api` Vercel project (then **Redeploy**). Do **not** invent a new secret if Guard devices already have tokens — copy the value from local `.env` / .NET `JwtSecret`:
+
+| Name | Required | Example / default |
+| --- | --- | --- |
+| `JWT_SECRET` | **Yes** | Same string as local `.env` (currently the .NET Dev placeholder if that is what you deployed with) |
+| `JWT_ISSUER` | No | `VimpactCareApi` |
+| `JWT_AUDIENCE` | No | `VimpactCareApi.Client` |
+| `JWT_EXPIRY_MINUTES` | No | `720` (12 hours) |
+
+Paste `JWT_SECRET` **without** surrounding quotes on Vercel. Changing `JWT_SECRET` invalidates every existing Guard session — guards must log in again with PIN.
+
 ## Photo storage
 
 Photos are stored in **AWS S3**. The API boots without AWS so `GET /v1/GatePass/all` and auth work with only `DB_CONNECT` + `JWT_SECRET`. Set these when uploading or serving photo bytes:

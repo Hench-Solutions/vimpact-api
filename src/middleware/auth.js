@@ -1,11 +1,17 @@
 import jwt from 'jsonwebtoken';
 import { config } from '../config/index.js';
-import { CLAIM_NAME, CLAIM_NAME_ID, UNAUTHORIZED, MSG_UNAUTHORIZED } from '../utils/constants.js';
+import {
+  CLAIM_NAME,
+  CLAIM_NAME_ID,
+  UNAUTHORIZED,
+  MSG_UNAUTHORIZED,
+  MSG_SESSION_EXPIRED,
+} from '../utils/constants.js';
 import { fail } from '../utils/response.js';
 
 export function requireAuth(req, res, next) {
   const header = req.headers.authorization || '';
-  const match = header.match(/^Bearer\s+(.+)$/i);
+  const match = header.match(/^Bearer\s+(\S+)$/i);
   if (!match) {
     return fail(res, UNAUTHORIZED, MSG_UNAUTHORIZED);
   }
@@ -31,7 +37,10 @@ export function requireAuth(req, res, next) {
       raw: payload,
     };
     return next();
-  } catch {
+  } catch (err) {
+    if (err?.name === 'TokenExpiredError') {
+      return fail(res, UNAUTHORIZED, MSG_SESSION_EXPIRED);
+    }
     return fail(res, UNAUTHORIZED, MSG_UNAUTHORIZED);
   }
 }
