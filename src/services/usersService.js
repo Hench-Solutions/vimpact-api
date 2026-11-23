@@ -11,7 +11,7 @@ import {
   MSG_SAVED,
 } from '../utils/constants.js';
 
-const VALID_ROLES = ['Admin', 'OfficeStaff', 'Guard'];
+const VALID_ROLES = ['Admin', 'OfficeStaff', 'Despatch', 'Guard'];
 
 async function mobileExists(mobile, excludingUserId) {
   const row = await queryFirst(
@@ -73,12 +73,12 @@ function mapUserListItem(row) {
   };
 }
 
+/** All users, active first; inactive ones are included so they can be re-activated. */
 export async function listUsers() {
   const result = await query(`
     SELECT UserId, Name, Mobile, Role, GateName, Designation, Email, Username, IsActive, CreatedAt
     FROM dbo.MstUser
-    WHERE IsActive = 1
-    ORDER BY CreatedAt DESC`);
+    ORDER BY IsActive DESC, CreatedAt DESC`);
   const items = (result.recordset || []).map(mapUserListItem);
   return {
     errorObj: [
@@ -171,6 +171,54 @@ export async function updateUser(body) {
     ],
     responseObj: null,
   };
+}
+
+/**
+ * Activate or deactivate a user. A deactivated user can't log in (office app or
+ * guard PIN), and any token they already hold stops working (see requireAuth).
+ * Guards: you can't deactivate yourself, nor the last active Admin.
+ */
+export async function setUserActive(body) {
+  const fail = (errorMessage) => ({ errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage }], responseObj: null });
+
+  const userId = Number(body.UserId);
+  if (!Number.isInteger(userId) || userId <= 0) return fail('UserId is required.');
+  if (typeof body.IsActive !== 'boolean') return fail('IsActive must be true or false.');
+
+  const user = await queryFirst(
+    'SELECT UserId, Name, Role, IsActive FROM dbo.MstUser WHERE UserId = @UserId',
+    { UserId: userId },
+  );
+  if (!user) return fail('User not found.');
+
+  if (!body.IsActive) {
+    if (body.ActingUserId != null && Number(body.ActingUserId) === userId) {
+      return fail('You cannot deactivate your own account.');
+    }
+    if (user.Role === 'Admin' && Number(user.IsActive) === 1) {
+      const row = await queryFirst(
+        `SELECT COUNT(*) AS Cnt FROM dbo.MstUser WHERE Role = 'Admin' AND IsActive = 1 AND UserId <> @UserId`,
+        { UserId: userId },
+      );
+      if (Number(row?.Cnt || 0) === 0) return fail('This is the last active Admin and cannot be deactivated.');
+    }
+  }
+
+  await execute('UPDATE dbo.MstUser SET IsActive = @IsActive WHERE UserId = @UserId', {
+    UserId: userId,
+    IsActive: body.IsActive ? 1 : 0,
+  });
+
+  return {
+    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
+    responseObj: { userId, isActive: body.IsActive },
+  };
+}
+
+/** True when the user exists and is active — used to reject tokens of deactivated users. */
+export async function isUserActive(userId) {
+  const row = await queryFirst('SELECT IsActive FROM dbo.MstUser WHERE UserId = @UserId', { UserId: userId });
+  return !!row && Number(row.IsActive) === 1;
 }
 
 export async function loginUser(username, password) {

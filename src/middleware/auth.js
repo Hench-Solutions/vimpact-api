@@ -6,7 +6,9 @@ import {
   UNAUTHORIZED,
   MSG_UNAUTHORIZED,
   MSG_SESSION_EXPIRED,
+  MSG_ACCOUNT_DEACTIVATED,
 } from '../utils/constants.js';
+import { isUserActive } from '../services/usersService.js';
 import { fail } from '../utils/response.js';
 
 export function requireAuth(req, res, next) {
@@ -36,11 +38,15 @@ export function requireAuth(req, res, next) {
       role: payload.Role,
       raw: payload,
     };
-    return next();
   } catch (err) {
     if (err?.name === 'TokenExpiredError') {
       return fail(res, UNAUTHORIZED, MSG_SESSION_EXPIRED);
     }
     return fail(res, UNAUTHORIZED, MSG_UNAUTHORIZED);
   }
+
+  // A valid token isn't enough: the user may have been deactivated since it was issued.
+  return isUserActive(req.user.guardId)
+    .then((active) => (active ? next() : fail(res, UNAUTHORIZED, MSG_ACCOUNT_DEACTIVATED)))
+    .catch(next);
 }

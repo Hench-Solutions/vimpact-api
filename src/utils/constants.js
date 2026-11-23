@@ -9,6 +9,7 @@ export const MSG_SUCCESS = 'Record found.';
 export const MSG_NO_RECORDS = 'No records found.';
 export const MSG_UNAUTHORIZED = 'Unauthorized access.';
 export const MSG_SESSION_EXPIRED = 'Session expired. Please log in again.';
+export const MSG_ACCOUNT_DEACTIVATED = 'This account has been deactivated. Contact your office.';
 export const MSG_SERVER_ERROR = 'An unexpected error occurred. Please try again.';
 export const MSG_SAVED = 'Record saved successfully.';
 export const MSG_DELETED = 'Record deleted successfully.';

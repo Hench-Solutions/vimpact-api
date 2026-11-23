@@ -4,6 +4,7 @@ import {
   addUser,
   updateUser,
   loginUser,
+  setUserActive,
 } from '../services/usersService.js';
 import { sendEnvelope } from '../utils/response.js';
 
@@ -21,11 +22,14 @@ router.post('/', async (req, res, next) => {
     if (body.Mode === 'Update') {
       return sendEnvelope(res, await updateUser(body));
     }
+    if (body.Mode === 'SetActive') {
+      return sendEnvelope(res, await setUserActive(body));
+    }
     return sendEnvelope(res, {
       errorObj: [
         {
           errorCode: 644,
-          errorMessage: `Unknown Mode '${body.Mode}'. Expected Add or Update.`,
+          errorMessage: `Unknown Mode '${body.Mode}'. Expected Add, Update, SetActive or Login.`,
         },
       ],
       responseObj: null,
@@ -55,6 +59,8 @@ function normalizeUserBody(raw) {
     Email: raw.Email ?? raw.email,
     Username: raw.Username ?? raw.username,
     Password: raw.Password ?? raw.password,
+    IsActive: raw.IsActive ?? raw.isActive,
+    ActingUserId: raw.ActingUserId ?? raw.actingUserId,
   };
 }
 

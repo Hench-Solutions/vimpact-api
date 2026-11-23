@@ -43,7 +43,8 @@ export const openApiSpec = {
     '/v1/User': {
       post: {
         tags: ['User'],
-        summary: 'Add | Update | Login',
+        summary: 'Add | Update | SetActive | Login',
+        description: 'SetActive body: { Mode: "SetActive", UserId, IsActive: true|false, ActingUserId }. Cannot deactivate yourself or the last active Admin.',
         security: [],
         responses: { 200: { description: 'OK' } },
       },
@@ -51,7 +52,7 @@ export const openApiSpec = {
     '/v1/User/list': {
       get: {
         tags: ['User'],
-        summary: 'List active users',
+        summary: 'List all users (active first)',
         security: [],
         responses: { 200: { description: 'OK' }, 204: { description: 'No records' } },
       },
