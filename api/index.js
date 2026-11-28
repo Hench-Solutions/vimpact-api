@@ -1,19 +1,19 @@
-import express from 'express';
+import express from "express";
 
 /**
  * Vercel serverless entry. Catch boot/import failures so clients get a JSON
  * envelope instead of opaque FUNCTION_INVOCATION_FAILED when possible.
  */
 async function boot() {
-  const { createApp } = await import('../src/app.js');
+  const { createApp } = await import("../src/app.js");
   return createApp();
 }
 
 function bootFailureApp(err) {
-  console.error('API boot failed:', err);
+  console.error("API boot failed:", err);
   const message =
     err?.message ||
-    'API failed to start. Check server configuration (DB_CONNECT, JWT_SECRET, etc.).';
+    "API failed to start. Check server configuration (DB_CONNECT, JWT_SECRET, etc.).";
   const app = express();
   app.use((_req, res) => {
     res.status(500).json({

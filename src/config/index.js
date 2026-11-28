@@ -1,13 +1,14 @@
-import 'dotenv/config';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import "dotenv/config";
+
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const projectRoot = path.resolve(__dirname, '../..');
+const projectRoot = path.resolve(__dirname, "../..");
 
 function env(key, fallback = undefined) {
   const v = process.env[key];
-  if (v === undefined || v === null || v === '') return fallback;
+  if (v === undefined || v === null || v === "") return fallback;
   return v;
 }
 
@@ -21,27 +22,27 @@ function requireEnv(key) {
   return v;
 }
 
-const dbConnect = requireEnv('DB_CONNECT');
-const jwtSecret = requireEnv('JWT_SECRET');
+const dbConnect = requireEnv("DB_CONNECT");
+const jwtSecret = requireEnv("JWT_SECRET");
 
 // Public URL prefix for photos (/gatepass/**). DB stores relative paths under this.
-const urlPrefix = 'gatepass';
+const urlPrefix = "gatepass";
 
 // AWS is optional at boot — required only when reading/writing photo bytes.
-const s3Bucket = env('AWS_S3_BUCKET');
-const s3Region = env('AWS_REGION', env('AWS_S3_REGION'));
-const s3AccessKeyId = env('AWS_ACCESS_KEY_ID');
-const s3SecretAccessKey = env('AWS_SECRET_ACCESS_KEY');
+const s3Bucket = env("AWS_S3_BUCKET");
+const s3Region = env("AWS_REGION", env("AWS_S3_REGION"));
+const s3AccessKeyId = env("AWS_ACCESS_KEY_ID");
+const s3SecretAccessKey = env("AWS_SECRET_ACCESS_KEY");
 
 export const config = {
-  port: Number(env('PORT', '8000')),
-  nodeEnv: env('NODE_ENV', 'development'),
+  port: Number(env("PORT", "8000")),
+  nodeEnv: env("NODE_ENV", "development"),
   dbConnect,
   jwt: {
     secret: jwtSecret,
-    issuer: env('JWT_ISSUER', 'VimpactCareApi'),
-    audience: env('JWT_AUDIENCE', 'VimpactCareApi.Client'),
-    expiryMinutes: Number(env('JWT_EXPIRY_MINUTES', '720')),
+    issuer: env("JWT_ISSUER", "VimpactCareApi"),
+    audience: env("JWT_AUDIENCE", "VimpactCareApi.Client"),
+    expiryMinutes: Number(env("JWT_EXPIRY_MINUTES", "720")),
   },
   photo: {
     urlPrefix,
@@ -50,8 +51,8 @@ export const config = {
     s3AccessKeyId: s3AccessKeyId || null,
     s3SecretAccessKey: s3SecretAccessKey || null,
   },
-  googleVisionApiKey: env('GOOGLE_VISION_API_KEY', ''),
-  corsOrigin: env('CORS_ORIGIN', '*'),
+  googleVisionApiKey: env("GOOGLE_VISION_API_KEY", ""),
+  corsOrigin: env("CORS_ORIGIN", "*"),
   projectRoot,
 };
 
@@ -65,11 +66,11 @@ export function isS3Configured() {
 export function requireS3Config() {
   if (isS3Configured()) return;
   const missing = [];
-  if (!config.photo.s3Bucket) missing.push('AWS_S3_BUCKET');
-  if (!config.photo.s3Region) missing.push('AWS_REGION (or AWS_S3_REGION)');
-  if (!config.photo.s3AccessKeyId) missing.push('AWS_ACCESS_KEY_ID');
-  if (!config.photo.s3SecretAccessKey) missing.push('AWS_SECRET_ACCESS_KEY');
+  if (!config.photo.s3Bucket) missing.push("AWS_S3_BUCKET");
+  if (!config.photo.s3Region) missing.push("AWS_REGION (or AWS_S3_REGION)");
+  if (!config.photo.s3AccessKeyId) missing.push("AWS_ACCESS_KEY_ID");
+  if (!config.photo.s3SecretAccessKey) missing.push("AWS_SECRET_ACCESS_KEY");
   throw new Error(
-    `Photo storage is not configured. Missing env: ${missing.join(', ')}. Listing gate passes does not need S3; set these for upload/serve photos.`,
+    `Photo storage is not configured. Missing env: ${missing.join(", ")}. Listing gate passes does not need S3; set these for upload/serve photos.`,
   );
 }

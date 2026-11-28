@@ -1,5 +1,5 @@
-import { createS3Storage } from './s3.js';
-import { isS3Configured, requireS3Config } from '../../config/index.js';
+import { isS3Configured, requireS3Config } from "../../config/index.js";
+import { createS3Storage } from "./s3.js";
 
 let storage = null;
 
@@ -16,10 +16,10 @@ export function getStorage() {
   storage = {
     ...base,
     async readByRelativePath(path) {
-      if (/^https?:\/\//i.test(String(path || ''))) {
+      if (/^https?:\/\//i.test(String(path || ""))) {
         const res = await fetch(path);
         if (!res.ok) {
-          throw Object.assign(new Error('Not found'), { code: 'ENOENT' });
+          throw Object.assign(new Error("Not found"), { code: "ENOENT" });
         }
         return Buffer.from(await res.arrayBuffer());
       }

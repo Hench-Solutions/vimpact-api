@@ -6,7 +6,7 @@ Frontends (`vimpactapp`, `guard-pwa`) point `VITE_API_URL` at this service.
 
 ## Requirements
 
-- Node.js **20+**
+- Node.js **22.22.1+**
 - SQL Server (same database / schema as the .NET API)
 - Optional: Google Cloud Vision API key (OCR)
 - Photo storage: **AWS S3** (lazy; four `AWS_*` env vars required only for upload/serve photos — listing works with `DB_CONNECT` + `JWT_SECRET`)
@@ -69,12 +69,12 @@ HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`42
 
 Set these on the `vimpact-api` Vercel project (then **Redeploy**). Do **not** invent a new secret if Guard devices already have tokens — copy the value from local `.env` / .NET `JwtSecret`:
 
-| Name | Required | Example / default |
-| --- | --- | --- |
-| `JWT_SECRET` | **Yes** | Same string as local `.env` (currently the .NET Dev placeholder if that is what you deployed with) |
-| `JWT_ISSUER` | No | `VimpactCareApi` |
-| `JWT_AUDIENCE` | No | `VimpactCareApi.Client` |
-| `JWT_EXPIRY_MINUTES` | No | `720` (12 hours) |
+| Name                 | Required | Example / default                                                                                  |
+| -------------------- | -------- | -------------------------------------------------------------------------------------------------- |
+| `JWT_SECRET`         | **Yes**  | Same string as local `.env` (currently the .NET Dev placeholder if that is what you deployed with) |
+| `JWT_ISSUER`         | No       | `VimpactCareApi`                                                                                   |
+| `JWT_AUDIENCE`       | No       | `VimpactCareApi.Client`                                                                            |
+| `JWT_EXPIRY_MINUTES` | No       | `720` (12 hours)                                                                                   |
 
 Paste `JWT_SECRET` **without** surrounding quotes on Vercel. Changing `JWT_SECRET` invalidates every existing Guard session — guards must log in again with PIN.
 
@@ -112,10 +112,17 @@ Resulting keys: `gatepass/{GatePassNo}/1.jpg`, etc. No DB changes needed.
 
 ## Scripts
 
-| Command       | Description             |
-| ------------- | ----------------------- |
-| `bun run dev` | Watch mode local server |
-| `bun start`   | Production local server |
+| Command             | Description             |
+| ------------------- | ----------------------- |
+| `bun run dev`       | Watch mode local server |
+| `bun start`         | Production local server |
+| `bun run lint`      | ESLint                  |
+| `bun run lint:fix`  | ESLint with autofix     |
+| `bun run fmt`       | Format with Prettier    |
+| `bun run fmt:check` | Check formatting        |
+| `bun run validate`  | Lint and format check   |
+
+A Husky pre-commit hook runs lint-staged, then the ggshield secret scan if ggshield is installed.
 
 ## Project layout
 

@@ -1,28 +1,29 @@
-import { Router } from 'express';
+import { Router } from "express";
+
 import {
-  listUsers,
   addUser,
-  updateUser,
+  listUsers,
   loginUser,
   setUserActive,
-} from '../services/usersService.js';
-import { sendEnvelope } from '../utils/response.js';
+  updateUser,
+} from "../services/usersService.js";
+import { sendEnvelope } from "../utils/response.js";
 
 const router = Router();
 
-router.post('/', async (req, res, next) => {
+router.post("/", async (req, res, next) => {
   try {
     const body = normalizeUserBody(req.body || {});
-    if (body.Mode === 'Login') {
+    if (body.Mode === "Login") {
       return sendEnvelope(res, await loginUser(body.Username, body.Password));
     }
-    if (body.Mode === 'Add') {
+    if (body.Mode === "Add") {
       return sendEnvelope(res, await addUser(body));
     }
-    if (body.Mode === 'Update') {
+    if (body.Mode === "Update") {
       return sendEnvelope(res, await updateUser(body));
     }
-    if (body.Mode === 'SetActive') {
+    if (body.Mode === "SetActive") {
       return sendEnvelope(res, await setUserActive(body));
     }
     return sendEnvelope(res, {
@@ -39,7 +40,7 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-router.get('/list', async (req, res, next) => {
+router.get("/list", async (req, res, next) => {
   try {
     return sendEnvelope(res, await listUsers());
   } catch (err) {
@@ -51,9 +52,9 @@ function normalizeUserBody(raw) {
   return {
     Mode: raw.Mode ?? raw.mode,
     UserId: raw.UserId ?? raw.userId,
-    Name: raw.Name ?? raw.name ?? '',
-    Mobile: raw.Mobile ?? raw.mobile ?? '',
-    Role: raw.Role ?? raw.role ?? '',
+    Name: raw.Name ?? raw.name ?? "",
+    Mobile: raw.Mobile ?? raw.mobile ?? "",
+    Role: raw.Role ?? raw.role ?? "",
     GateName: raw.GateName ?? raw.gateName,
     Designation: raw.Designation ?? raw.designation,
     Email: raw.Email ?? raw.email,
