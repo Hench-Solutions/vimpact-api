@@ -1,17 +1,18 @@
 import { Router } from "express";
 import multer from "multer";
+
 import { requireAuth } from "../middleware/auth.js";
 import {
-  initiateGatePass,
   completeGatePass,
-  submitGatePass,
-  listByGuard,
-  listAll,
-  getPhotos,
-  runOcr,
-  saveInvoice,
   deleteGatePass,
   deletePhoto,
+  getPhotos,
+  initiateGatePass,
+  listAll,
+  listByGuard,
+  runOcr,
+  saveInvoice,
+  submitGatePass,
 } from "../services/gatePassService.js";
 import { sendEnvelope, validationError } from "../utils/response.js";
 
@@ -177,9 +178,9 @@ router.post("/invoice", async (req, res, next) => {
     const amountRaw = req.body?.Amount ?? req.body?.amount;
     const invoiceDate = invoiceDateRaw ? new Date(invoiceDateRaw) : null;
     const amount =
-      amountRaw === undefined || amountRaw === null || amountRaw === ""
-        ? null
-        : Number(amountRaw);
+      amountRaw === undefined || amountRaw === null || amountRaw === "" ?
+        null
+      : Number(amountRaw);
 
     return sendEnvelope(
       res,

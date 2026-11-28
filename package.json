@@ -4,22 +4,49 @@
   "description": "Vimpact Care Gate Pass API (Node.js) — parity with VimpactCareApi .NET",
   "type": "module",
   "engines": {
-    "node": ">=20"
+    "node": ">=22.22.1"
   },
   "main": "src/server.js",
   "scripts": {
     "start": "bun src/server.js",
     "dev": "bun --watch src/server.js",
-    "vercel-build": "echo 'No build step required'"
+    "vercel-build": "echo 'No build step required'",
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "fmt": "prettier --write \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
+    "fmt:check": "prettier --check \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
+    "validate": "eslint . && prettier --check \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
+    "clean": "rm -rf node_modules/.cache",
+    "cleani": "rm -rf node_modules && bun i",
+    "prepare": "husky"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "^3.1127.0",
-    "@aws-sdk/s3-request-presigner": "^3.1137.0",
-    "cors": "^2.8.5",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.2",
-    "jsonwebtoken": "^9.0.2",
-    "mssql": "^11.0.1",
-    "multer": "^1.4.5-lts.1"
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
+    "cors": "^2.8.6",
+    "dotenv": "^18.0.10",
+    "express": "^5.3.0",
+    "jsonwebtoken": "^9.0.3",
+    "mssql": "^12.8.3",
+    "multer": "^2.5.0"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@ianvs/prettier-plugin-sort-imports": "^4.7.1",
+    "eslint": "^10.16.0",
+    "eslint-config-prettier": "^10.1.9",
+    "globals": "^17.14.0",
+    "husky": "^9.1.7",
+    "lint-staged": "^17.6.3",
+    "prettier": "^3.10.1"
+  },
+  "lint-staged": {
+    "*.{js,jsx,mjs}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,css,md}": [
+      "prettier --write"
+    ]
   }
 }

@@ -1,8 +1,9 @@
-import jwt from 'jsonwebtoken';
-import { queryFirst, execute } from '../db/index.js';
-import { config } from '../config/index.js';
-import { hashPin } from '../utils/crypto.js';
+import jwt from "jsonwebtoken";
+
+import { config } from "../config/index.js";
+import { execute, queryFirst } from "../db/index.js";
 import {
+  BUSINESS_ERROR,
   CLAIM_NAME,
   CLAIM_NAME_ID,
   MSG_INCORRECT_PIN,
@@ -12,8 +13,8 @@ import {
   MSG_SUCCESS,
   SUCCESS,
   UNAUTHORIZED,
-  BUSINESS_ERROR,
-} from '../utils/constants.js';
+} from "../utils/constants.js";
+import { hashPin } from "../utils/crypto.js";
 
 async function getByMobile(mobile) {
   const sql = `
@@ -26,7 +27,8 @@ async function getByMobile(mobile) {
 async function validateMobile(mobile) {
   const guard = await getByMobile(mobile);
   if (!guard) return { guard: null, error: MSG_MOBILE_NOT_FOUND };
-  if (Number(guard.IsActive) === 0) return { guard: null, error: 'This account has been deactivated.' };
+  if (Number(guard.IsActive) === 0)
+    return { guard: null, error: "This account has been deactivated." };
   return { guard, error: null };
 }
 
@@ -36,11 +38,11 @@ function issueToken(guard) {
     [CLAIM_NAME]: guard.Name,
     Mobile: guard.Mobile,
     Gate: guard.GateName,
-    Role: String(guard.Role || '').toUpperCase(),
+    Role: String(guard.Role || "").toUpperCase(),
   };
 
   const token = jwt.sign(payload, config.jwt.secret, {
-    algorithm: 'HS256',
+    algorithm: "HS256",
     issuer: config.jwt.issuer,
     audience: config.jwt.audience,
     expiresIn: `${config.jwt.expiryMinutes}m`,
@@ -61,7 +63,12 @@ export async function validateMobileAction(mobile) {
   const { guard, error } = await validateMobile(mobile);
   if (!guard) {
     return {
-      errorObj: [{ errorCode: UNAUTHORIZED, errorMessage: error || MSG_MOBILE_NOT_FOUND }],
+      errorObj: [
+        {
+          errorCode: UNAUTHORIZED,
+          errorMessage: error || MSG_MOBILE_NOT_FOUND,
+        },
+      ],
       responseObj: null,
     };
   }
@@ -81,13 +88,17 @@ export async function setPinAction(mobile, pin) {
   const { guard, error } = await validateMobile(mobile);
   if (!guard) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: error || MSG_SERVER_ERROR }],
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: error || MSG_SERVER_ERROR },
+      ],
       responseObj: null,
     };
   }
   if (guard.PinHash && String(guard.PinHash).length) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: MSG_PIN_ALREADY_SET }],
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: MSG_PIN_ALREADY_SET },
+      ],
       responseObj: null,
     };
   }
@@ -99,7 +110,9 @@ export async function setPinAction(mobile, pin) {
 
   if (!rows) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'Could not save PIN.' }],
+      errorObj: [
+        { errorCode: BUSINESS_ERROR, errorMessage: "Could not save PIN." },
+      ],
       responseObj: null,
     };
   }
@@ -112,13 +125,20 @@ export async function verifyPinAction(mobile, pin) {
   const { guard, error } = await validateMobile(mobile);
   if (!guard) {
     return {
-      errorObj: [{ errorCode: UNAUTHORIZED, errorMessage: error || MSG_INCORRECT_PIN }],
+      errorObj: [
+        { errorCode: UNAUTHORIZED, errorMessage: error || MSG_INCORRECT_PIN },
+      ],
       responseObj: null,
     };
   }
   if (!guard.PinHash || !String(guard.PinHash).length) {
     return {
-      errorObj: [{ errorCode: UNAUTHORIZED, errorMessage: 'No PIN set yet - use set-pin first.' }],
+      errorObj: [
+        {
+          errorCode: UNAUTHORIZED,
+          errorMessage: "No PIN set yet - use set-pin first.",
+        },
+      ],
       responseObj: null,
     };
   }

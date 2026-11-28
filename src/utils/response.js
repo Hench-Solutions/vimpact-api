@@ -1,9 +1,9 @@
 import {
-  SUCCESS,
   NO_RECORDS,
+  SUCCESS,
   UNAUTHORIZED,
   VALIDATION_ERROR,
-} from './constants.js';
+} from "./constants.js";
 
 /** Map ErrorCode → HTTP status: 0→200, 1→204, 401→401, 644→400, else→422. */
 export function sendEnvelope(res, { errorObj = [], responseObj = null } = {}) {
@@ -37,7 +37,7 @@ export function sendEnvelope(res, { errorObj = [], responseObj = null } = {}) {
   return res.status(status).json({ errorObj, responseObj });
 }
 
-export function ok(res, responseObj, message = 'Record found.') {
+export function ok(res, responseObj, message = "Record found.") {
   return sendEnvelope(res, {
     errorObj: [{ errorCode: SUCCESS, errorMessage: message }],
     responseObj,

@@ -1,5 +1,5 @@
-export function swaggerHtml(specUrl = '/openapi.json') {
-  const title = 'Vimpact Gate API';
+export function swaggerHtml(specUrl = "/openapi.json") {
+  const title = "Vimpact Gate API";
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

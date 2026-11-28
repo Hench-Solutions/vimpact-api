@@ -1,17 +1,18 @@
 import path from "node:path";
-import { query, queryFirst, execute, executeScalar } from "../db/index.js";
-import { getStorage, tryGetStorage } from "./storage/index.js";
-import { extractText } from "./ocrService.js";
-import { parseInvoiceFields } from "./invoiceParser.js";
+
+import { execute, executeScalar, query, queryFirst } from "../db/index.js";
 import {
-  SUCCESS,
-  NO_RECORDS,
   BUSINESS_ERROR,
-  MSG_SUCCESS,
+  MSG_DELETED,
   MSG_NO_RECORDS,
   MSG_SAVED,
-  MSG_DELETED,
+  MSG_SUCCESS,
+  NO_RECORDS,
+  SUCCESS,
 } from "../utils/constants.js";
+import { parseInvoiceFields } from "./invoiceParser.js";
+import { extractText } from "./ocrService.js";
+import { getStorage, tryGetStorage } from "./storage/index.js";
 
 function mapListItem(row) {
   return {
@@ -182,9 +183,9 @@ export async function listByGuard(guardId) {
   );
   return {
     errorObj: [
-      items.length === 0
-        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
-        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+      items.length === 0 ?
+        { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+      : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
     ],
     responseObj: items,
   };
@@ -220,9 +221,9 @@ export async function listAll() {
   );
   return {
     errorObj: [
-      items.length === 0
-        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
-        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+      items.length === 0 ?
+        { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+      : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
     ],
     responseObj: items,
   };
@@ -238,8 +239,9 @@ export async function getPhotos(gatePassId) {
   const storage = tryGetStorage();
   const photos = await Promise.all(
     (result.recordset || []).map(async (r) => {
-      const signedUrl = storage?.getDownloadPresignedUrl
-        ? await storage.getDownloadPresignedUrl(r.Url)
+      const signedUrl =
+        storage?.getDownloadPresignedUrl ?
+          await storage.getDownloadPresignedUrl(r.Url)
         : r.Url;
       return {
         photoId: r.PhotoId,
@@ -249,9 +251,9 @@ export async function getPhotos(gatePassId) {
   );
   return {
     errorObj: [
-      photos.length === 0
-        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
-        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+      photos.length === 0 ?
+        { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+      : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
     ],
     responseObj: photos,
   };
@@ -330,9 +332,9 @@ export async function runOcr(gatePassId) {
 
   const { invoiceNo, invoiceDate, amount } = parseInvoiceFields(rawText || "");
   const status =
-    invoiceNo == null && invoiceDate == null && amount == null
-      ? "failed"
-      : "ok";
+    invoiceNo == null && invoiceDate == null && amount == null ?
+      "failed"
+    : "ok";
 
   await saveInvoiceRow(
     gatePassId,
@@ -376,9 +378,9 @@ export async function saveInvoice(
   );
   return {
     errorObj: [
-      rows > 0
-        ? { errorCode: SUCCESS, errorMessage: MSG_SAVED }
-        : { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
+      rows > 0 ?
+        { errorCode: SUCCESS, errorMessage: MSG_SAVED }
+      : { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
     ],
     responseObj: null,
   };
@@ -436,9 +438,9 @@ export async function deleteGatePass(gatePassId, guardId) {
 
   return {
     errorObj: [
-      rows > 0
-        ? { errorCode: SUCCESS, errorMessage: MSG_DELETED }
-        : { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
+      rows > 0 ?
+        { errorCode: SUCCESS, errorMessage: MSG_DELETED }
+      : { errorCode: BUSINESS_ERROR, errorMessage: "Gate pass not found." },
     ],
     responseObj: null,
   };

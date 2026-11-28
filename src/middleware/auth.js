@@ -1,18 +1,19 @@
-import jwt from 'jsonwebtoken';
-import { config } from '../config/index.js';
+import jwt from "jsonwebtoken";
+
+import { config } from "../config/index.js";
+import { isUserActive } from "../services/usersService.js";
 import {
   CLAIM_NAME,
   CLAIM_NAME_ID,
-  UNAUTHORIZED,
-  MSG_UNAUTHORIZED,
-  MSG_SESSION_EXPIRED,
   MSG_ACCOUNT_DEACTIVATED,
-} from '../utils/constants.js';
-import { isUserActive } from '../services/usersService.js';
-import { fail } from '../utils/response.js';
+  MSG_SESSION_EXPIRED,
+  MSG_UNAUTHORIZED,
+  UNAUTHORIZED,
+} from "../utils/constants.js";
+import { fail } from "../utils/response.js";
 
 export function requireAuth(req, res, next) {
-  const header = req.headers.authorization || '';
+  const header = req.headers.authorization || "";
   const match = header.match(/^Bearer\s+(\S+)$/i);
   if (!match) {
     return fail(res, UNAUTHORIZED, MSG_UNAUTHORIZED);
@@ -20,7 +21,7 @@ export function requireAuth(req, res, next) {
 
   try {
     const payload = jwt.verify(match[1], config.jwt.secret, {
-      algorithms: ['HS256'],
+      algorithms: ["HS256"],
       issuer: config.jwt.issuer,
       audience: config.jwt.audience,
     });
@@ -39,7 +40,7 @@ export function requireAuth(req, res, next) {
       raw: payload,
     };
   } catch (err) {
-    if (err?.name === 'TokenExpiredError') {
+    if (err?.name === "TokenExpiredError") {
       return fail(res, UNAUTHORIZED, MSG_SESSION_EXPIRED);
     }
     return fail(res, UNAUTHORIZED, MSG_UNAUTHORIZED);
@@ -47,6 +48,8 @@ export function requireAuth(req, res, next) {
 
   // A valid token isn't enough: the user may have been deactivated since it was issued.
   return isUserActive(req.user.guardId)
-    .then((active) => (active ? next() : fail(res, UNAUTHORIZED, MSG_ACCOUNT_DEACTIVATED)))
+    .then((active) =>
+      active ? next() : fail(res, UNAUTHORIZED, MSG_ACCOUNT_DEACTIVATED),
+    )
     .catch(next);
 }

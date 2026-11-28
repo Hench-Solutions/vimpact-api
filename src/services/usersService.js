@@ -1,17 +1,17 @@
-import { query, queryFirst, execute, executeScalar } from '../db/index.js';
-import { hashPassword } from '../utils/crypto.js';
+import { execute, executeScalar, query, queryFirst } from "../db/index.js";
 import {
-  SUCCESS,
-  NO_RECORDS,
-  VALIDATION_ERROR,
   BUSINESS_ERROR,
-  UNAUTHORIZED,
-  MSG_SUCCESS,
   MSG_NO_RECORDS,
   MSG_SAVED,
-} from '../utils/constants.js';
+  MSG_SUCCESS,
+  NO_RECORDS,
+  SUCCESS,
+  UNAUTHORIZED,
+  VALIDATION_ERROR,
+} from "../utils/constants.js";
+import { hashPassword } from "../utils/crypto.js";
 
-const VALID_ROLES = ['Admin', 'OfficeStaff', 'Despatch', 'Guard'];
+const VALID_ROLES = ["Admin", "OfficeStaff", "Despatch", "Guard"];
 
 async function mobileExists(mobile, excludingUserId) {
   const row = await queryFirst(
@@ -32,30 +32,35 @@ async function usernameExists(username, excludingUserId) {
 }
 
 async function validateFields(body, excludingUserId) {
-  if (!body.Name || !String(body.Name).trim()) return 'Name is required.';
-  const mobile = String(body.Mobile || '').trim();
-  if (!mobile || mobile.length !== 10) return 'A valid 10-digit mobile number is required.';
-  if (!VALID_ROLES.includes(body.Role)) return `Role must be one of: ${VALID_ROLES.join(', ')}.`;
+  if (!body.Name || !String(body.Name).trim()) return "Name is required.";
+  const mobile = String(body.Mobile || "").trim();
+  if (!mobile || mobile.length !== 10)
+    return "A valid 10-digit mobile number is required.";
+  if (!VALID_ROLES.includes(body.Role))
+    return `Role must be one of: ${VALID_ROLES.join(", ")}.`;
   if ((await mobileExists(mobile, excludingUserId)) > 0) {
-    return 'This mobile number is already registered to another user.';
+    return "This mobile number is already registered to another user.";
   }
   return null;
 }
 
 async function validateLoginFields(body, excludingUserId, passwordRequired) {
-  if (body.Role === 'Guard') return null;
-  if (!body.Username || !String(body.Username).trim()) return 'Username is required for this role.';
+  if (body.Role === "Guard") return null;
+  if (!body.Username || !String(body.Username).trim())
+    return "Username is required for this role.";
   if (passwordRequired && (!body.Password || !String(body.Password).trim())) {
-    return 'Password is required for this role.';
+    return "Password is required for this role.";
   }
-  if ((await usernameExists(String(body.Username).trim(), excludingUserId)) > 0) {
-    return 'This username is already taken.';
+  if (
+    (await usernameExists(String(body.Username).trim(), excludingUserId)) > 0
+  ) {
+    return "This username is already taken.";
   }
   return null;
 }
 
 function normalizedUsername(body) {
-  return body.Role === 'Guard' ? null : body.Username?.trim() ?? null;
+  return body.Role === "Guard" ? null : (body.Username?.trim() ?? null);
 }
 
 function mapUserListItem(row) {
@@ -82,9 +87,9 @@ export async function listUsers() {
   const items = (result.recordset || []).map(mapUserListItem);
   return {
     errorObj: [
-      items.length === 0
-        ? { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
-        : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
+      items.length === 0 ?
+        { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
+      : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
     ],
     responseObj: items,
   };
@@ -93,11 +98,17 @@ export async function listUsers() {
 export async function addUser(body) {
   const error = await validateFields(body, null);
   if (error) {
-    return { errorObj: [{ errorCode: VALIDATION_ERROR, errorMessage: error }], responseObj: null };
+    return {
+      errorObj: [{ errorCode: VALIDATION_ERROR, errorMessage: error }],
+      responseObj: null,
+    };
   }
   const loginError = await validateLoginFields(body, null, true);
   if (loginError) {
-    return { errorObj: [{ errorCode: VALIDATION_ERROR, errorMessage: loginError }], responseObj: null };
+    return {
+      errorObj: [{ errorCode: VALIDATION_ERROR, errorMessage: loginError }],
+      responseObj: null,
+    };
   }
 
   const passwordHash = hashPassword(body.Username, body.Password);
@@ -126,22 +137,34 @@ export async function addUser(body) {
 export async function updateUser(body) {
   if (body.UserId == null) {
     return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: 'UserId is required for Update.' }],
+      errorObj: [
+        {
+          errorCode: BUSINESS_ERROR,
+          errorMessage: "UserId is required for Update.",
+        },
+      ],
       responseObj: null,
     };
   }
 
   const error = await validateFields(body, body.UserId);
   if (error) {
-    return { errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: error }], responseObj: null };
+    return {
+      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: error }],
+      responseObj: null,
+    };
   }
   const loginError = await validateLoginFields(body, body.UserId, false);
   if (loginError) {
-    return { errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: loginError }], responseObj: null };
+    return {
+      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: loginError }],
+      responseObj: null,
+    };
   }
 
-  const passwordHash = !body.Password || !String(body.Password).trim()
-    ? null
+  const passwordHash =
+    !body.Password || !String(body.Password).trim() ?
+      null
     : hashPassword(body.Username, body.Password);
 
   const rows = await execute(
@@ -165,9 +188,9 @@ export async function updateUser(body) {
 
   return {
     errorObj: [
-      rows > 0
-        ? { errorCode: SUCCESS, errorMessage: MSG_SAVED }
-        : { errorCode: BUSINESS_ERROR, errorMessage: 'User not found.' },
+      rows > 0 ?
+        { errorCode: SUCCESS, errorMessage: MSG_SAVED }
+      : { errorCode: BUSINESS_ERROR, errorMessage: "User not found." },
     ],
     responseObj: null,
   };
@@ -179,35 +202,44 @@ export async function updateUser(body) {
  * Guards: you can't deactivate yourself, nor the last active Admin.
  */
 export async function setUserActive(body) {
-  const fail = (errorMessage) => ({ errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage }], responseObj: null });
+  const fail = (errorMessage) => ({
+    errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage }],
+    responseObj: null,
+  });
 
   const userId = Number(body.UserId);
-  if (!Number.isInteger(userId) || userId <= 0) return fail('UserId is required.');
-  if (typeof body.IsActive !== 'boolean') return fail('IsActive must be true or false.');
+  if (!Number.isInteger(userId) || userId <= 0)
+    return fail("UserId is required.");
+  if (typeof body.IsActive !== "boolean")
+    return fail("IsActive must be true or false.");
 
   const user = await queryFirst(
-    'SELECT UserId, Name, Role, IsActive FROM dbo.MstUser WHERE UserId = @UserId',
+    "SELECT UserId, Name, Role, IsActive FROM dbo.MstUser WHERE UserId = @UserId",
     { UserId: userId },
   );
-  if (!user) return fail('User not found.');
+  if (!user) return fail("User not found.");
 
   if (!body.IsActive) {
     if (body.ActingUserId != null && Number(body.ActingUserId) === userId) {
-      return fail('You cannot deactivate your own account.');
+      return fail("You cannot deactivate your own account.");
     }
-    if (user.Role === 'Admin' && Number(user.IsActive) === 1) {
+    if (user.Role === "Admin" && Number(user.IsActive) === 1) {
       const row = await queryFirst(
         `SELECT COUNT(*) AS Cnt FROM dbo.MstUser WHERE Role = 'Admin' AND IsActive = 1 AND UserId <> @UserId`,
         { UserId: userId },
       );
-      if (Number(row?.Cnt || 0) === 0) return fail('This is the last active Admin and cannot be deactivated.');
+      if (Number(row?.Cnt || 0) === 0)
+        return fail("This is the last active Admin and cannot be deactivated.");
     }
   }
 
-  await execute('UPDATE dbo.MstUser SET IsActive = @IsActive WHERE UserId = @UserId', {
-    UserId: userId,
-    IsActive: body.IsActive ? 1 : 0,
-  });
+  await execute(
+    "UPDATE dbo.MstUser SET IsActive = @IsActive WHERE UserId = @UserId",
+    {
+      UserId: userId,
+      IsActive: body.IsActive ? 1 : 0,
+    },
+  );
 
   return {
     errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
@@ -217,14 +249,22 @@ export async function setUserActive(body) {
 
 /** True when the user exists and is active — used to reject tokens of deactivated users. */
 export async function isUserActive(userId) {
-  const row = await queryFirst('SELECT IsActive FROM dbo.MstUser WHERE UserId = @UserId', { UserId: userId });
+  const row = await queryFirst(
+    "SELECT IsActive FROM dbo.MstUser WHERE UserId = @UserId",
+    { UserId: userId },
+  );
   return !!row && Number(row.IsActive) === 1;
 }
 
 export async function loginUser(username, password) {
   if (!username?.trim() || !password?.trim()) {
     return {
-      errorObj: [{ errorCode: UNAUTHORIZED, errorMessage: 'Username and password are required.' }],
+      errorObj: [
+        {
+          errorCode: UNAUTHORIZED,
+          errorMessage: "Username and password are required.",
+        },
+      ],
       responseObj: null,
     };
   }
@@ -238,7 +278,12 @@ export async function loginUser(username, password) {
 
   if (!user || Number(user.IsActive) === 0) {
     return {
-      errorObj: [{ errorCode: UNAUTHORIZED, errorMessage: 'Invalid username or password.' }],
+      errorObj: [
+        {
+          errorCode: UNAUTHORIZED,
+          errorMessage: "Invalid username or password.",
+        },
+      ],
       responseObj: null,
     };
   }
@@ -247,7 +292,8 @@ export async function loginUser(username, password) {
       errorObj: [
         {
           errorCode: UNAUTHORIZED,
-          errorMessage: 'This account has no password set yet. Ask an admin to set one.',
+          errorMessage:
+            "This account has no password set yet. Ask an admin to set one.",
         },
       ],
       responseObj: null,
@@ -255,7 +301,12 @@ export async function loginUser(username, password) {
   }
   if (String(user.PasswordHash) !== hashPassword(username, password)) {
     return {
-      errorObj: [{ errorCode: UNAUTHORIZED, errorMessage: 'Invalid username or password.' }],
+      errorObj: [
+        {
+          errorCode: UNAUTHORIZED,
+          errorMessage: "Invalid username or password.",
+        },
+      ],
       responseObj: null,
     };
   }
