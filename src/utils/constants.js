@@ -1,13 +1,29 @@
 export const SUCCESS = 0;
 export const NO_RECORDS = 1;
-export const RECORD_NOT_FOUND = 2;
 export const VALIDATION_ERROR = 644;
 export const BUSINESS_ERROR = 9999;
 export const UNAUTHORIZED = 401;
+export const FORBIDDEN = 403;
+
+// Who may use what is saved in MstRole, MstPage and MapRolePage. Only these are fixed:
+/** Built-in roles: Admin always has every page; Guard uses the guard app. */
+export const ADMIN_ROLE = "Admin";
+export const GUARD_ROLE = "Guard";
+/** MstRole.AppType values. */
+export const OFFICE_APP = "office";
+export const GUARD_APP = "guard";
+/** MstPage.PageKey of the pages that have API routes behind them. */
+export const PAGES = {
+  dashboard: "dashboard",
+  gatePassEntries: "gatepass.entries",
+  users: "users.list",
+  roles: "users.roles",
+};
 
 export const MSG_SUCCESS = "Record found.";
 export const MSG_NO_RECORDS = "No records found.";
 export const MSG_UNAUTHORIZED = "Unauthorized access.";
+export const MSG_FORBIDDEN = "You do not have access to this.";
 export const MSG_SESSION_EXPIRED = "Session expired. Please log in again.";
 export const MSG_ACCOUNT_DEACTIVATED =
   "This account has been deactivated. Contact your office.";

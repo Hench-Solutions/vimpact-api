@@ -1,19 +1,27 @@
 import { Router } from "express";
 import multer from "multer";
 
-import { requireAuth } from "../middleware/auth.js";
+import {
+  hasPage,
+  requireAuth,
+  requireGuard,
+  requirePage,
+} from "../middleware/auth.js";
 import {
   completeGatePass,
   deleteGatePass,
   deletePhoto,
+  getGatePass,
   getPhotos,
   initiateGatePass,
   listAll,
   listByGuard,
+  listPage,
   runOcr,
   saveInvoice,
   submitGatePass,
 } from "../services/gatePassService.js";
+import { GUARD_ROLE, PAGES } from "../utils/constants.js";
 import { sendEnvelope, validationError } from "../utils/response.js";
 
 const upload = multer({
@@ -22,22 +30,25 @@ const upload = multer({
 });
 
 const router = Router();
+const entriesPage = requirePage(PAGES.gatePassEntries);
+const entriesOrGuard = requireAuth(
+  (access) =>
+    access.role === GUARD_ROLE || hasPage(access, PAGES.gatePassEntries),
+);
 
-router.post("/", requireAuth, upload.any(), async (req, res, next) => {
+router.post("/", requireGuard, upload.any(), async (req, res, next) => {
   try {
     const mode = req.body?.Mode ?? req.body?.mode;
-    const guardId = req.user.guardId;
+    const guardId = req.user.userId;
 
     switch (mode) {
       case "InitiateUpload": {
-        const photoCount = Math.max(
-          1,
-          Math.min(
-            20,
-            Number(req.body?.PhotoCount ?? req.body?.photoCount ?? 1),
-          ),
+        const photoCount = req.body?.PhotoCount ?? req.body?.photoCount;
+        const retryId = num(req.body?.GatePassId ?? req.body?.gatePassId);
+        return sendEnvelope(
+          res,
+          await initiateGatePass(guardId, photoCount, retryId),
         );
-        return sendEnvelope(res, await initiateGatePass(guardId, photoCount));
       }
       case "CompleteUpload": {
         const gatePassId = num(req.body?.GatePassId ?? req.body?.gatePassId);
@@ -96,70 +107,48 @@ router.post("/", requireAuth, upload.any(), async (req, res, next) => {
   }
 });
 
-router.post("/initiate", requireAuth, async (req, res, next) => {
+router.get("/list", requireGuard, async (req, res, next) => {
   try {
-    const photoCount = Math.max(
-      1,
-      Math.min(20, Number(req.body?.PhotoCount ?? req.body?.photoCount ?? 1)),
-    );
+    return sendEnvelope(res, await listByGuard(req.user.userId));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.get("/all", entriesPage, async (req, res, next) => {
+  try {
+    // With ?page= the reply is one page; without it, the whole list as before.
     return sendEnvelope(
       res,
-      await initiateGatePass(req.user.guardId, photoCount),
+      req.query.page === undefined ?
+        await listAll()
+      : await listPage(req.query),
     );
   } catch (err) {
     return next(err);
   }
 });
 
-router.post("/complete", requireAuth, async (req, res, next) => {
+router.get("/:gatePassId", entriesPage, async (req, res, next) => {
   try {
-    const gatePassId = num(req.body?.GatePassId ?? req.body?.gatePassId);
-    if (gatePassId == null)
-      return validationError(res, "GatePassId is required.");
-    let photos = req.body?.Photos ?? req.body?.photos ?? [];
-    if (typeof photos === "string") {
-      try {
-        photos = JSON.parse(photos);
-      } catch {
-        photos = [photos];
-      }
-    }
-    return sendEnvelope(
-      res,
-      await completeGatePass(gatePassId, req.user.guardId, photos),
-    );
+    return sendEnvelope(res, await getGatePass(req.params.gatePassId));
   } catch (err) {
     return next(err);
   }
 });
 
-router.get("/list", requireAuth, async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await listByGuard(req.user.guardId));
-  } catch (err) {
-    return next(err);
-  }
-});
-
-// Office app has no guard JWT
-router.get("/all", async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await listAll());
-  } catch (err) {
-    return next(err);
-  }
-});
-
-router.get("/:gatePassId/photos", async (req, res, next) => {
+router.get("/:gatePassId/photos", entriesOrGuard, async (req, res, next) => {
   try {
     const gatePassId = Number(req.params.gatePassId);
-    return sendEnvelope(res, await getPhotos(gatePassId));
+    // Guards only see photos of their own gate passes.
+    const ownerId = req.user.role === GUARD_ROLE ? req.user.userId : null;
+    return sendEnvelope(res, await getPhotos(gatePassId, ownerId));
   } catch (err) {
     return next(err);
   }
 });
 
-router.post("/ocr", async (req, res, next) => {
+router.post("/ocr", entriesPage, async (req, res, next) => {
   try {
     const gatePassId = num(req.body?.GatePassId ?? req.body?.gatePassId);
     return sendEnvelope(res, await runOcr(gatePassId));
@@ -168,7 +157,7 @@ router.post("/ocr", async (req, res, next) => {
   }
 });
 
-router.post("/invoice", async (req, res, next) => {
+router.post("/invoice", entriesPage, async (req, res, next) => {
   try {
     const gatePassId = num(req.body?.GatePassId ?? req.body?.gatePassId);
     const invoiceNo = req.body?.InvoiceNo ?? req.body?.invoiceNo ?? null;

@@ -1,7 +1,7 @@
 {
   "name": "vimpact-api",
   "version": "1.0.0",
-  "description": "Vimpact Care Gate Pass API (Node.js) — parity with VimpactCareApi .NET",
+  "description": "Vimpact Care Gate Pass API (Node.js) \u2014 parity with VimpactCareApi .NET",
   "type": "module",
   "engines": {
     "node": ">=22.22.1"
@@ -15,10 +15,11 @@
     "lint:fix": "eslint . --fix",
     "fmt": "prettier --write \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
     "fmt:check": "prettier --check \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
-    "validate": "eslint . && prettier --check \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
+    "validate": "eslint . && prettier --check \"**/*.{js,jsx,mjs,json,css,md}\" --cache && bun test",
     "clean": "rm -rf node_modules/.cache",
     "cleani": "rm -rf node_modules && bun i",
-    "prepare": "husky"
+    "prepare": "husky",
+    "test": "bun test"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",

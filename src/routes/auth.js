@@ -15,27 +15,24 @@ router.post("/", async (req, res, next) => {
     const mobile = String(req.body?.Mobile ?? req.body?.mobile ?? "");
     const pin = req.body?.Pin ?? req.body?.pin;
 
-    if (!mobile.trim() || mobile.trim().length !== 10) {
-      return validationError(res, "A 10-digit Mobile number is required.");
+    if (!/^\d{10}$/.test(mobile.trim())) {
+      return validationError(res, "A 10-digit mobile number is required.");
     }
 
     switch (mode) {
       case "ValidateMobile":
         return sendEnvelope(res, await validateMobileAction(mobile.trim()));
       case "SetPin":
-        if (!pin || String(pin).length !== 4) {
-          return validationError(res, "A 4-digit Pin is required for SetPin.");
+        if (!/^\d{4}$/.test(String(pin))) {
+          return validationError(res, "A 4-digit PIN is required.");
         }
         return sendEnvelope(
           res,
           await setPinAction(mobile.trim(), String(pin)),
         );
       case "VerifyPin":
-        if (!pin || String(pin).length !== 4) {
-          return validationError(
-            res,
-            "A 4-digit Pin is required for VerifyPin.",
-          );
+        if (!/^\d{4}$/.test(String(pin))) {
+          return validationError(res, "A 4-digit PIN is required.");
         }
         return sendEnvelope(
           res,

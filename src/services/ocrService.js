@@ -4,7 +4,7 @@ export async function extractText(imageBytes) {
   if (!config.googleVisionApiKey?.trim()) {
     return {
       rawText: null,
-      error: "OCR isn't configured yet - no Google Vision API key set.",
+      error: "OCR isn't configured yet: no Google Vision API key is set.",
     };
   }
 

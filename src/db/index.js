@@ -130,8 +130,11 @@ export function parseConnectionString(connStr) {
     pool: {
       max: 5,
       min: 0,
-      idleTimeoutMillis: 30000,
+      // Opening a connection to a remote database takes seconds, so keep it.
+      idleTimeoutMillis: 5 * 60_000,
     },
+    // The default runs "SELECT 1" before every query, doubling each round trip.
+    validateConnection: "socket",
   };
 
   if (port) cfg.port = port;

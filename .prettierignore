@@ -10,6 +10,5 @@ bun.lock
 
 # Static assets & local data
 public
-.data
 .env
 .env.*

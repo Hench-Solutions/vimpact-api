@@ -4,7 +4,7 @@ import { defineConfig, globalIgnores } from "eslint/config";
 import globals from "globals";
 
 export default defineConfig([
-  globalIgnores(["node_modules/**", "dist/**", ".vercel/**", ".data/**"]),
+  globalIgnores(["node_modules/**", "dist/**", ".vercel/**"]),
   js.configs.recommended,
   {
     languageOptions: { globals: globals.node },
