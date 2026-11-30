@@ -1,6 +1,6 @@
 # Vimpact Care API (Node.js)
 
-Node.js / Express port of [`vimpactcareapi`](../vimpactcareapi) (.NET 9) with the same routes, response envelope, JWT claims, PIN/password hashing, SQL, and OCR behavior.
+Node.js / Express port of `vimpactcareapi` (.NET 9, not part of this repo) with the same routes, response envelope, JWT claims, PIN/password hashing, SQL, and OCR behavior.
 
 Frontends (`vimpactapp`, `guard-pwa`) point `VITE_API_URL` at this service.
 
@@ -35,17 +35,35 @@ VITE_API_URL=http://localhost:8000
 | Method | Path                       | Auth       | Notes                                              |
 | ------ | -------------------------- | ---------- | -------------------------------------------------- |
 | `POST` | `/v1/Auth`                 | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`  |
-| `POST` | `/v1/User`                 | Anonymous  | Mode: `Add` \| `Update` \| `Login`                 |
-| `GET`  | `/v1/User/list`            | Anonymous  | Active users                                       |
-| `POST` | `/v1/GatePass`             | Bearer JWT | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto` |
-| `GET`  | `/v1/GatePass/list`        | Bearer JWT | Guard's own history                                |
-| `GET`  | `/v1/GatePass/all`         | Anonymous  | Office view (all guards)                           |
-| `GET`  | `/v1/GatePass/{id}/photos` | Anonymous  | Photo URLs                                         |
-| `POST` | `/v1/GatePass/ocr`         | Anonymous  | Google Vision OCR                                  |
-| `POST` | `/v1/GatePass/invoice`     | Anonymous  | Manual invoice save                                |
-| `GET`  | `/gatepass/**`             | Public     | Photos (streams from S3)                           |
+| `POST` | `/v1/User`                 | Admin¹     | Mode: `Add` \| `Update` \| `Login`                 |
+| `GET`  | `/v1/User/list`            | Admin      | Active users                                       |
+| `POST` | `/v1/GatePass`             | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto` |
+| `GET`  | `/v1/GatePass/list`        | Guard      | Guard's own history                                |
+| `GET`  | `/v1/GatePass/all`         | Office     | Office view (all guards)                           |
+| `GET`  | `/v1/GatePass/{id}/photos` | Office/own | Photo URLs                                         |
+| `POST` | `/v1/GatePass/ocr`         | Office     | Google Vision OCR (fills blank fields only)        |
+| `POST` | `/v1/GatePass/invoice`     | Office     | Manual invoice save                                |
+| `GET`  | `/gatepass/**`             | Office     | Photos (streams from S3)                           |
 | `GET`  | `/`                        | —          | Swagger UI                                         |
 | `GET`  | `/health`                  | —          | Liveness                                           |
+
+¹ `Mode: Login` is public and returns a token plus the user's role and pages. "Admin" in the table means the Users page, which only Admin has. "Office" means any role with the All Entries page; "own" means a guard's own gate pass. All protected routes need `Authorization: Bearer <token>`. Role and pages are read from the database on each request: a missing or invalid token gives 401, missing access 403.
+
+## Roles and pages
+
+`MstRole`, `MstPage` and `MapRolePage` hold who can use what. An Admin edits roles under **User Management → Roles & Pages**; `/v1/Role` and `/v1/Me` serve that screen and the sidebar. Only the `Admin` and `Guard` rules, and which page each API route belongs to, are in code.
+
+These tables already exist in the project database; the repo has no schema or setup scripts. Without them nobody can log in to the office app.
+
+- `MstRole`: `RoleKey` (the value in `MstUser.Role`, up to 20 characters), `DisplayName`, `AppType` (`office` or `guard`), `IsSystem`
+- `MstPage`: `PageKey`, `SectionTitle`, `Title`, `Path`, `Description`, `SortOrder`, `IsComingSoon`, `IsAdminOnly`
+- `MapRolePage`: `RoleKey`, `PageKey`
+
+A new screen needs a row in `MstPage` (added with SQL) and an entry in the office app's `src/lib/screens.jsx`.
+
+Creating users needs an Admin token, so on an empty database the first Admin has to be inserted with SQL (`PasswordHash` is the uppercase hex SHA-256 of `username:password`).
+
+The checks are only as strong as `JWT_SECRET`: use a long random value, never the one in `.env.example`.
 
 Response envelope (camelCase):
 
@@ -56,7 +74,7 @@ Response envelope (camelCase):
 }
 ```
 
-HTTP status mapping: `0→200`, `1→204`, `401→401`, `644→400`, other→`422`.
+HTTP status mapping: `0→200`, `1→204`, `401→401`, `403→403`, `644→400`, other→`422`.
 
 ## Auth compatibility
 
@@ -115,6 +133,7 @@ Resulting keys: `gatepass/{GatePassNo}/1.jpg`, etc. No DB changes needed.
 | Command             | Description             |
 | ------------------- | ----------------------- |
 | `bun run dev`       | Watch mode local server |
+| `bun test`          | Access-control tests    |
 | `bun start`         | Production local server |
 | `bun run lint`      | ESLint                  |
 | `bun run lint:fix`  | ESLint with autofix     |

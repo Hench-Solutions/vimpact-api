@@ -46,10 +46,52 @@ export const openApiSpec = {
     "/v1/User": {
       post: {
         tags: ["User"],
-        summary: "Add | Update | SetActive | Login",
+        summary: "Add | Update | SetActive | ResetPin | Login",
         description:
-          'SetActive body: { Mode: "SetActive", UserId, IsActive: true|false, ActingUserId }. Cannot deactivate yourself or the last active Admin.',
-        security: [],
+          'Login is public and returns a token; every other Mode needs an Admin token. SetActive body: { Mode: "SetActive", UserId, IsActive: true|false }. Cannot deactivate yourself or the last active Admin.',
+        responses: { 200: { description: "OK" } },
+      },
+    },
+    "/v1/Dashboard": {
+      get: {
+        tags: ["Dashboard"],
+        summary: "Counts and recent gate passes for the pages this role has",
+        responses: { 200: { description: "OK" } },
+      },
+    },
+    "/v1/GatePass/{gatePassId}": {
+      get: {
+        tags: ["GatePass"],
+        summary: "One saved gate pass",
+        responses: { 200: { description: "OK" } },
+      },
+    },
+    "/v1/Me": {
+      get: {
+        tags: ["Role"],
+        summary: "Signed-in office user's role and pages",
+        responses: { 200: { description: "OK" } },
+      },
+    },
+    "/v1/Role": {
+      post: {
+        tags: ["Role"],
+        summary: "Add | Update | Delete (needs the Roles & Pages page)",
+        description: "{ Mode, RoleKey?, Name?, PageKeys? }",
+        responses: { 200: { description: "OK" } },
+      },
+    },
+    "/v1/Role/list": {
+      get: {
+        tags: ["Role"],
+        summary: "Roles with their page keys and user counts",
+        responses: { 200: { description: "OK" } },
+      },
+    },
+    "/v1/Role/pages": {
+      get: {
+        tags: ["Role"],
+        summary: "Every page that exists",
         responses: { 200: { description: "OK" } },
       },
     },
@@ -57,7 +99,6 @@ export const openApiSpec = {
       get: {
         tags: ["User"],
         summary: "List all users (active first)",
-        security: [],
         responses: {
           200: { description: "OK" },
           204: { description: "No records" },
@@ -67,7 +108,7 @@ export const openApiSpec = {
     "/v1/GatePass": {
       post: {
         tags: ["GatePass"],
-        summary: "Add | Delete | DeletePhoto (multipart)",
+        summary: "InitiateUpload | CompleteUpload | Add | Delete | DeletePhoto",
         responses: { 200: { description: "OK" } },
       },
     },
@@ -84,8 +125,8 @@ export const openApiSpec = {
     "/v1/GatePass/all": {
       get: {
         tags: ["GatePass"],
-        summary: "List all gate passes (office)",
-        security: [],
+        summary:
+          "Gate passes (office). Add ?page= (with pageSize, from, to, search, pending) for one page",
         responses: {
           200: { description: "OK" },
           204: { description: "No records" },
@@ -96,7 +137,6 @@ export const openApiSpec = {
       get: {
         tags: ["GatePass"],
         summary: "Photos for one gate pass",
-        security: [],
         parameters: [
           {
             name: "gatePassId",
@@ -115,7 +155,6 @@ export const openApiSpec = {
       post: {
         tags: ["GatePass"],
         summary: "Run OCR on first document",
-        security: [],
         responses: { 200: { description: "OK" } },
       },
     },
@@ -123,7 +162,6 @@ export const openApiSpec = {
       post: {
         tags: ["GatePass"],
         summary: "Manual invoice save",
-        security: [],
         responses: { 200: { description: "OK" } },
       },
     },

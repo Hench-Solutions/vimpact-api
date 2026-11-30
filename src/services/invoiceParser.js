@@ -1,27 +1,45 @@
-const InvoiceKeyword = /(?:invoice|bill)\s*(?:no\.?|number|#)?/i;
+// Where an invoice number is announced, most trustworthy first. A bare "invoice"
+// is not enough: "TAX INVOICE" is a heading, followed by the seller's address.
+const InvoiceNoLabels = [
+  /\b(?:invoice|inv\.?)\s*(?:no\b\.?|number\b|num\b\.?|#)/gi,
+  // "e-Way Bill No." belongs to the transport document, not the invoice.
+  /(?<!way[\s-]*)\bbill\s*(?:no\b\.?|number\b|#)/gi,
+  /\b(?:invoice|bill)\s*[:#]/gi,
+  /\binvoice[ \t]+(?=[A-Za-z0-9/-]*\d)/gi,
+];
+const LOOK_AHEAD = 120; // characters after a label that may hold its value
 const IdToken = /\b([A-Za-z0-9][A-Za-z0-9/-]{1,19})\b/g;
+// India's tax registration number; its PAN part alone is also not an invoice number.
+const TaxId = /^(?:\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]{2}|[A-Z]{5}\d{4}[A-Z])$/i;
 const NumericDatePattern = /\b(\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4})\b/;
 const TextMonthDatePattern =
   /\b(\d{1,2}[-\s](?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*[-\s]\d{2,4})\b/i;
 const CurrencyAmountPattern = /\b\d{1,3}(?:,\d{2,3})*\.\d{2}\b/g;
 
+/** False for the other numbers printed around the invoice number. */
+function couldBeInvoiceNo(token, before, after) {
+  if (!/\d/.test(token) || /^no$/i.test(token)) return false;
+  if (NumericDatePattern.test(token) || TextMonthDatePattern.test(token))
+    return false;
+  // Phone, e-way bill and account numbers are long runs of digits.
+  if (/^\d{10,}$/.test(token) || TaxId.test(token)) return false;
+  // Part of an amount or a dotted date, such as the 12 and 500 in "12,500.00".
+  return !/\d[.,]$/.test(before) && !/^[.,]\d/.test(after);
+}
+
 function parseInvoiceNo(rawText) {
-  const keywordMatch = InvoiceKeyword.exec(rawText);
-  if (!keywordMatch) return null;
-
-  const windowStart = keywordMatch.index + keywordMatch[0].length;
-  const window = rawText.substring(windowStart, windowStart + 120);
-
-  IdToken.lastIndex = 0;
-  let m;
-  while ((m = IdToken.exec(window)) !== null) {
-    const token = m[1];
-    if (NumericDatePattern.test(token)) continue;
-    if (token.toLowerCase() === "no") continue;
-    if (![...token].some((c) => c >= "0" && c <= "9")) continue;
-    return token;
+  for (const label of InvoiceNoLabels) {
+    for (const found of rawText.matchAll(label)) {
+      const start = found.index + found[0].length;
+      const text = rawText.substring(start, start + LOOK_AHEAD);
+      for (const { 1: token, index } of text.matchAll(IdToken)) {
+        const before = text.substring(Math.max(0, index - 2), index);
+        const after = text.substring(index + token.length).slice(0, 2);
+        if (couldBeInvoiceNo(token, before, after)) return token;
+      }
+    }
   }
-  return null;
+  return null; // the office types it: better than saving a wrong one
 }
 
 function tryParseDate(str, formats) {

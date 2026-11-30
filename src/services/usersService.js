@@ -1,17 +1,17 @@
 import { execute, executeScalar, query, queryFirst } from "../db/index.js";
 import {
-  BUSINESS_ERROR,
-  MSG_NO_RECORDS,
+  ADMIN_ROLE,
+  GUARD_APP,
   MSG_SAVED,
-  MSG_SUCCESS,
-  NO_RECORDS,
-  SUCCESS,
+  OFFICE_APP,
   UNAUTHORIZED,
   VALIDATION_ERROR,
 } from "../utils/constants.js";
 import { hashPassword } from "../utils/crypto.js";
-
-const VALID_ROLES = ["Admin", "OfficeStaff", "Despatch", "Guard"];
+import { listed, refused, succeeded } from "../utils/response.js";
+import { signToken } from "../utils/token.js";
+import { getAccess, toClientAccess } from "./accessService.js";
+import { getRole } from "./roleService.js";
 
 async function mobileExists(mobile, excludingUserId) {
   const row = await queryFirst(
@@ -31,23 +31,100 @@ async function usernameExists(username, excludingUserId) {
   return Number(row?.Cnt || 0);
 }
 
-async function validateFields(body, excludingUserId) {
-  if (!body.Name || !String(body.Name).trim()) return "Name is required.";
+const LAST_ADMIN_ERROR = 50002;
+
+/**
+ * Runs a change to @UserId unless it is the only active Admin. The lock makes two
+ * such changes take turns, so they cannot each count the other as still there.
+ * Returns the rows changed, or null if refused. The count is read straight after
+ * the change: SQL Server's own total would include the check's rows.
+ */
+async function writeKeepingAnAdmin(statement, params) {
+  try {
+    const row = await queryFirst(
+      `SET XACT_ABORT ON; BEGIN TRANSACTION;
+       EXEC sp_getapplock @Resource = 'vimpact:last-admin', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
+       IF EXISTS (SELECT 1 FROM dbo.MstUser me
+         WHERE me.UserId = @UserId AND me.Role = 'Admin' AND me.IsActive = 1
+           AND NOT EXISTS (SELECT 1 FROM dbo.MstUser other
+             WHERE other.Role = 'Admin' AND other.IsActive = 1 AND other.UserId <> @UserId))
+         THROW ${LAST_ADMIN_ERROR}, 'Last active Admin', 1;
+       ${statement};
+       SELECT @@ROWCOUNT AS Changed;
+       COMMIT TRANSACTION;`,
+      params,
+    );
+    return Number(row?.Changed || 0);
+  } catch (err) {
+    if (err.number === LAST_ADMIN_ERROR) return null;
+    throw err;
+  }
+}
+
+// SQL Server: a unique constraint (2627) or unique index (2601) was broken.
+const DUPLICATE_ERRORS = [2627, 2601];
+
+/**
+ * A twin saved at the same moment passes the checks but not the database's unique
+ * rules. `recheck` then finds the usual message.
+ */
+async function orDuplicate(write, recheck) {
+  try {
+    return { value: await write() };
+  } catch (err) {
+    if (!DUPLICATE_ERRORS.includes(err.number)) throw err;
+    const error = await recheck();
+    if (!error) throw err;
+    return { error };
+  }
+}
+
+// [field, name in messages, column size]
+const TEXT_FIELDS = [
+  ["Name", "Name", 100],
+  ["GateName", "Gate", 50],
+  ["Designation", "Designation", 50],
+  ["Email", "Email", 100],
+  ["Username", "Username", 50],
+];
+
+function textError(body) {
+  for (const [field, label, max] of TEXT_FIELDS) {
+    const value = body[field];
+    if (value == null) continue;
+    if (typeof value !== "string") return `${label} must be text.`;
+    if (value.trim().length > max)
+      return `${label} can be at most ${max} characters.`;
+  }
+  return null;
+}
+
+async function validateFields(body, role, excludingUserId) {
+  const error = textError(body);
+  if (error) return error;
+  if (!body.Name?.trim()) return "Name is required.";
   const mobile = String(body.Mobile || "").trim();
-  if (!mobile || mobile.length !== 10)
+  if (!/^\d{10}$/.test(mobile))
     return "A valid 10-digit mobile number is required.";
-  if (!VALID_ROLES.includes(body.Role))
-    return `Role must be one of: ${VALID_ROLES.join(", ")}.`;
+  if (!role) return "Choose a role from the list.";
   if ((await mobileExists(mobile, excludingUserId)) > 0) {
     return "This mobile number is already registered to another user.";
   }
   return null;
 }
 
-async function validateLoginFields(body, excludingUserId, passwordRequired) {
-  if (body.Role === "Guard") return null;
+async function validateLoginFields(
+  body,
+  role,
+  excludingUserId,
+  passwordRequired,
+) {
+  if (role.appType === GUARD_APP) return null;
   if (!body.Username || !String(body.Username).trim())
     return "Username is required for this role.";
+  // The column is varchar, which turns other scripts into "?".
+  if (!/^[\x20-\x7E\u00A0-\u00FF]+$/.test(body.Username.trim()))
+    return "Use English letters, numbers or symbols for the username.";
   if (passwordRequired && (!body.Password || !String(body.Password).trim())) {
     return "Password is required for this role.";
   }
@@ -59,8 +136,21 @@ async function validateLoginFields(body, excludingUserId, passwordRequired) {
   return null;
 }
 
-function normalizedUsername(body) {
-  return body.Role === "Guard" ? null : (body.Username?.trim() ?? null);
+/** The password hash includes the username, so a new username needs a new password. */
+async function passwordNeededForRename(body, role) {
+  if (role.appType === GUARD_APP || String(body.Password ?? "").trim())
+    return null;
+  const user = await queryFirst(
+    "SELECT Username FROM dbo.MstUser WHERE UserId = @UserId",
+    { UserId: body.UserId },
+  );
+  return user && user.Username !== String(body.Username).trim() ?
+      "Enter a new password too: the password is tied to the username."
+    : null;
+}
+
+function normalizedUsername(body, role) {
+  return role.appType === GUARD_APP ? null : (body.Username?.trim() ?? null);
 }
 
 function mapUserListItem(row) {
@@ -85,115 +175,132 @@ export async function listUsers() {
     FROM dbo.MstUser
     ORDER BY IsActive DESC, CreatedAt DESC`);
   const items = (result.recordset || []).map(mapUserListItem);
-  return {
-    errorObj: [
-      items.length === 0 ?
-        { errorCode: NO_RECORDS, errorMessage: MSG_NO_RECORDS }
-      : { errorCode: SUCCESS, errorMessage: MSG_SUCCESS },
-    ],
-    responseObj: items,
-  };
+  return listed(items);
 }
 
 export async function addUser(body) {
-  const error = await validateFields(body, null);
+  const role = await getRole(body.Role);
+  const error = await validateFields(body, role, null);
   if (error) {
-    return {
-      errorObj: [{ errorCode: VALIDATION_ERROR, errorMessage: error }],
-      responseObj: null,
-    };
+    return refused(error, VALIDATION_ERROR);
   }
-  const loginError = await validateLoginFields(body, null, true);
+  const loginError = await validateLoginFields(body, role, null, true);
   if (loginError) {
-    return {
-      errorObj: [{ errorCode: VALIDATION_ERROR, errorMessage: loginError }],
-      responseObj: null,
-    };
+    return refused(loginError, VALIDATION_ERROR);
   }
 
-  const passwordHash = hashPassword(body.Username, body.Password);
-  const userId = await executeScalar(
-    `INSERT INTO dbo.MstUser (Name, Mobile, Role, GateName, Designation, Email, Username, PasswordHash, IsActive, CreatedAt)
+  const passwordHash = hashPassword(
+    normalizedUsername(body, role) ?? body.Username,
+    body.Password,
+  );
+  const insert = () =>
+    executeScalar(
+      `INSERT INTO dbo.MstUser (Name, Mobile, Role, GateName, Designation, Email, Username, PasswordHash, IsActive, CreatedAt)
      OUTPUT INSERTED.UserId
      VALUES (@Name, @Mobile, @Role, @GateName, @Designation, @Email, @Username, @PasswordHash, 1, GETDATE());`,
-    {
-      Name: String(body.Name).trim(),
-      Mobile: String(body.Mobile).trim(),
-      Role: body.Role,
-      GateName: body.GateName ?? null,
-      Designation: body.Designation ?? null,
-      Email: body.Email?.trim() ?? null,
-      Username: normalizedUsername(body),
-      PasswordHash: passwordHash,
-    },
+      {
+        Name: String(body.Name).trim(),
+        Mobile: String(body.Mobile).trim(),
+        Role: body.Role,
+        GateName: body.GateName?.trim() ?? null,
+        Designation: body.Designation?.trim() ?? null,
+        Email: body.Email?.trim() ?? null,
+        Username: normalizedUsername(body, role),
+        PasswordHash: passwordHash,
+      },
+    );
+  const { value: userId, error: duplicate } = await orDuplicate(
+    insert,
+    async () =>
+      (await validateFields(body, role, null)) ??
+      (await validateLoginFields(body, role, null, true)),
   );
+  if (duplicate) {
+    return refused(duplicate, VALIDATION_ERROR);
+  }
 
-  return {
-    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
-    responseObj: { userId },
-  };
+  return succeeded({ userId }, MSG_SAVED);
 }
 
 export async function updateUser(body) {
   if (body.UserId == null) {
-    return {
-      errorObj: [
-        {
-          errorCode: BUSINESS_ERROR,
-          errorMessage: "UserId is required for Update.",
-        },
-      ],
-      responseObj: null,
-    };
+    return refused("UserId is required for Update.");
   }
 
-  const error = await validateFields(body, body.UserId);
+  const role = await getRole(body.Role);
+  const error = await validateFields(body, role, body.UserId);
   if (error) {
-    return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: error }],
-      responseObj: null,
-    };
+    return refused(error);
   }
-  const loginError = await validateLoginFields(body, body.UserId, false);
+  const loginError =
+    (await validateLoginFields(body, role, body.UserId, false)) ??
+    (await passwordNeededForRename(body, role));
   if (loginError) {
-    return {
-      errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage: loginError }],
-      responseObj: null,
-    };
+    return refused(loginError);
   }
 
   const passwordHash =
     !body.Password || !String(body.Password).trim() ?
       null
-    : hashPassword(body.Username, body.Password);
+    : hashPassword(
+        normalizedUsername(body, role) ?? body.Username,
+        body.Password,
+      );
 
-  const rows = await execute(
-    `UPDATE dbo.MstUser
-     SET Name = @Name, Mobile = @Mobile, Role = @Role, GateName = @GateName,
+  // Only a move away from Admin can take the last one.
+  const save = role.key === ADMIN_ROLE ? execute : writeKeepingAnAdmin;
+  const update = () =>
+    save(
+      `UPDATE dbo.MstUser
+     -- The PIN hash includes the mobile, so a new mobile needs a new PIN.
+     SET PinHash = CASE WHEN Mobile = @Mobile THEN PinHash ELSE NULL END,
+         Name = @Name, Mobile = @Mobile, Role = @Role, GateName = @GateName,
          Designation = @Designation, Email = @Email, Username = @Username,
          PasswordHash = COALESCE(@PasswordHash, PasswordHash)
      WHERE UserId = @UserId`,
-    {
-      UserId: body.UserId,
-      Name: String(body.Name).trim(),
-      Mobile: String(body.Mobile).trim(),
-      Role: body.Role,
-      GateName: body.GateName ?? null,
-      Designation: body.Designation ?? null,
-      Email: body.Email?.trim() ?? null,
-      Username: normalizedUsername(body),
-      PasswordHash: passwordHash,
-    },
+      {
+        UserId: body.UserId,
+        Name: String(body.Name).trim(),
+        Mobile: String(body.Mobile).trim(),
+        Role: body.Role,
+        GateName: body.GateName?.trim() ?? null,
+        Designation: body.Designation?.trim() ?? null,
+        Email: body.Email?.trim() ?? null,
+        Username: normalizedUsername(body, role),
+        PasswordHash: passwordHash,
+      },
+    );
+  const { value: rows, error: duplicate } = await orDuplicate(
+    update,
+    async () =>
+      (await validateFields(body, role, body.UserId)) ??
+      (await validateLoginFields(body, role, body.UserId, false)),
   );
+  const refusal =
+    duplicate ??
+    (rows === null ?
+      "This is the last active Admin and cannot be moved to another role."
+    : null);
+  if (refusal) {
+    return refused(refusal);
+  }
 
-  return {
-    errorObj: [
-      rows > 0 ?
-        { errorCode: SUCCESS, errorMessage: MSG_SAVED }
-      : { errorCode: BUSINESS_ERROR, errorMessage: "User not found." },
-    ],
-    responseObj: null,
-  };
+  return rows > 0 ? succeeded(null, MSG_SAVED) : refused("User not found.");
+}
+
+/** Clear a guard's PIN; the guard sets a new one at the next sign-in. */
+export async function resetPin(body) {
+  const userId = Number(body.UserId);
+  const rows =
+    Number.isInteger(userId) && userId > 0 ?
+      await execute(
+        `UPDATE dbo.MstUser SET PinHash = NULL
+         WHERE UserId = @UserId
+           AND Role IN (SELECT RoleKey FROM dbo.MstRole WHERE AppType = @AppType)`,
+        { UserId: userId, AppType: GUARD_APP },
+      )
+    : 0;
+  return rows > 0 ? succeeded(null, MSG_SAVED) : refused("Guard not found.");
 }
 
 /**
@@ -202,124 +309,79 @@ export async function updateUser(body) {
  * Guards: you can't deactivate yourself, nor the last active Admin.
  */
 export async function setUserActive(body) {
-  const fail = (errorMessage) => ({
-    errorObj: [{ errorCode: BUSINESS_ERROR, errorMessage }],
-    responseObj: null,
-  });
-
   const userId = Number(body.UserId);
   if (!Number.isInteger(userId) || userId <= 0)
-    return fail("UserId is required.");
+    return refused("UserId is required.");
   if (typeof body.IsActive !== "boolean")
-    return fail("IsActive must be true or false.");
+    return refused("IsActive must be true or false.");
 
   const user = await queryFirst(
     "SELECT UserId, Name, Role, IsActive FROM dbo.MstUser WHERE UserId = @UserId",
     { UserId: userId },
   );
-  if (!user) return fail("User not found.");
+  if (!user) return refused("User not found.");
 
-  if (!body.IsActive) {
-    if (body.ActingUserId != null && Number(body.ActingUserId) === userId) {
-      return fail("You cannot deactivate your own account.");
-    }
-    if (user.Role === "Admin" && Number(user.IsActive) === 1) {
-      const row = await queryFirst(
-        `SELECT COUNT(*) AS Cnt FROM dbo.MstUser WHERE Role = 'Admin' AND IsActive = 1 AND UserId <> @UserId`,
-        { UserId: userId },
-      );
-      if (Number(row?.Cnt || 0) === 0)
-        return fail("This is the last active Admin and cannot be deactivated.");
-    }
+  if (
+    !body.IsActive &&
+    body.ActingUserId != null &&
+    Number(body.ActingUserId) === userId
+  ) {
+    return refused("You cannot deactivate your own account.");
   }
 
-  await execute(
+  const save = body.IsActive ? execute : writeKeepingAnAdmin;
+  const rows = await save(
     "UPDATE dbo.MstUser SET IsActive = @IsActive WHERE UserId = @UserId",
     {
       UserId: userId,
       IsActive: body.IsActive ? 1 : 0,
     },
   );
+  if (rows === null)
+    return refused("This is the last active Admin and cannot be deactivated.");
 
-  return {
-    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SAVED }],
-    responseObj: { userId, isActive: body.IsActive },
-  };
-}
-
-/** True when the user exists and is active — used to reject tokens of deactivated users. */
-export async function isUserActive(userId) {
-  const row = await queryFirst(
-    "SELECT IsActive FROM dbo.MstUser WHERE UserId = @UserId",
-    { UserId: userId },
-  );
-  return !!row && Number(row.IsActive) === 1;
+  return succeeded({ userId, isActive: body.IsActive }, MSG_SAVED);
 }
 
 export async function loginUser(username, password) {
-  if (!username?.trim() || !password?.trim()) {
-    return {
-      errorObj: [
-        {
-          errorCode: UNAUTHORIZED,
-          errorMessage: "Username and password are required.",
-        },
-      ],
-      responseObj: null,
-    };
+  const isFilled = (value) => typeof value === "string" && !!value.trim();
+  if (!isFilled(username) || !isFilled(password)) {
+    return refused("Username and password are required.", UNAUTHORIZED);
   }
 
   const user = await queryFirst(
-    `SELECT UserId, Name, Role, Email, GateName, Designation, PasswordHash, IsActive
+    `SELECT UserId, Name, Mobile, Role, Email, GateName, Designation, PasswordHash, IsActive
      FROM dbo.MstUser
-     WHERE Username = @Username AND Role <> 'Guard'`,
-    { Username: username.trim() },
+     WHERE Username = @Username
+       AND Role IN (SELECT RoleKey FROM dbo.MstRole WHERE AppType = @AppType)`,
+    { Username: username.trim(), AppType: OFFICE_APP },
   );
 
   if (!user || Number(user.IsActive) === 0) {
-    return {
-      errorObj: [
-        {
-          errorCode: UNAUTHORIZED,
-          errorMessage: "Invalid username or password.",
-        },
-      ],
-      responseObj: null,
-    };
+    return refused("Invalid username or password.", UNAUTHORIZED);
   }
   if (!user.PasswordHash) {
-    return {
-      errorObj: [
-        {
-          errorCode: UNAUTHORIZED,
-          errorMessage:
-            "This account has no password set yet. Ask an admin to set one.",
-        },
-      ],
-      responseObj: null,
-    };
+    return refused(
+      "This account has no password set yet. Ask an admin to set one.",
+      UNAUTHORIZED,
+    );
   }
   if (String(user.PasswordHash) !== hashPassword(username, password)) {
-    return {
-      errorObj: [
-        {
-          errorCode: UNAUTHORIZED,
-          errorMessage: "Invalid username or password.",
-        },
-      ],
-      responseObj: null,
-    };
+    return refused("Invalid username or password.", UNAUTHORIZED);
   }
 
-  return {
-    errorObj: [{ errorCode: SUCCESS, errorMessage: MSG_SUCCESS }],
-    responseObj: {
+  const access = await getAccess(user.UserId);
+  return succeeded({
+    token: signToken({
       userId: user.UserId,
       name: user.Name,
-      role: user.Role,
-      email: user.Email,
+      mobile: user.Mobile,
       gateName: user.GateName,
-      designation: user.Designation,
-    },
-  };
+      role: user.Role,
+    }),
+    ...toClientAccess(access),
+    email: user.Email,
+    gateName: user.GateName,
+    designation: user.Designation,
+  });
 }

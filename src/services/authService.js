@@ -1,11 +1,6 @@
-import jwt from "jsonwebtoken";
-
-import { config } from "../config/index.js";
 import { execute, queryFirst } from "../db/index.js";
 import {
   BUSINESS_ERROR,
-  CLAIM_NAME,
-  CLAIM_NAME_ID,
   MSG_INCORRECT_PIN,
   MSG_MOBILE_NOT_FOUND,
   MSG_PIN_ALREADY_SET,
@@ -15,6 +10,7 @@ import {
   UNAUTHORIZED,
 } from "../utils/constants.js";
 import { hashPin } from "../utils/crypto.js";
+import { signToken } from "../utils/token.js";
 
 async function getByMobile(mobile) {
   const sql = `
@@ -33,19 +29,12 @@ async function validateMobile(mobile) {
 }
 
 function issueToken(guard) {
-  const payload = {
-    [CLAIM_NAME_ID]: String(guard.GuardId),
-    [CLAIM_NAME]: guard.Name,
-    Mobile: guard.Mobile,
-    Gate: guard.GateName,
-    Role: String(guard.Role || "").toUpperCase(),
-  };
-
-  const token = jwt.sign(payload, config.jwt.secret, {
-    algorithm: "HS256",
-    issuer: config.jwt.issuer,
-    audience: config.jwt.audience,
-    expiresIn: `${config.jwt.expiryMinutes}m`,
+  const token = signToken({
+    userId: guard.GuardId,
+    name: guard.Name,
+    mobile: guard.Mobile,
+    gateName: guard.GateName,
+    role: guard.Role,
   });
 
   return {
@@ -136,7 +125,7 @@ export async function verifyPinAction(mobile, pin) {
       errorObj: [
         {
           errorCode: UNAUTHORIZED,
-          errorMessage: "No PIN set yet - use set-pin first.",
+          errorMessage: "No PIN is set for this account yet.",
         },
       ],
       responseObj: null,

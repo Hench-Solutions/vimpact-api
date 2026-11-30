@@ -1,6 +1,7 @@
 import {
   DeleteObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
@@ -20,6 +21,8 @@ export function createS3Storage() {
   const region = config.photo.s3Region;
   const client = new S3Client({
     region,
+    // Otherwise a presigned upload link carries the checksum of an empty file.
+    requestChecksumCalculation: "WHEN_REQUIRED",
     credentials: {
       accessKeyId: config.photo.s3AccessKeyId,
       secretAccessKey: config.photo.s3SecretAccessKey,
@@ -28,19 +31,7 @@ export function createS3Storage() {
   const prefix = config.photo.urlPrefix;
 
   function keyFromPath(relativePath) {
-    const raw = String(relativePath || "");
-    let pathname = raw;
-    if (/^https?:\/\//i.test(raw)) {
-      try {
-        pathname = new URL(raw).pathname;
-      } catch {
-        throw Object.assign(new Error("Invalid photo path"), {
-          code: "ENOENT",
-        });
-      }
-    }
-    const segments = pathname
-      .replace(/^\/+/, "")
+    const segments = String(relativePath || "")
       .replace(/\\/g, "/")
       .split("/")
       .filter((p) => p && p !== "." && p !== "..");
@@ -89,6 +80,21 @@ export function createS3Storage() {
         }),
       );
       return relativePath;
+    },
+    /** True when a non-empty file is really there. */
+    async exists(relativePath) {
+      try {
+        const head = await client.send(
+          new HeadObjectCommand({
+            Bucket: bucket,
+            Key: keyFromPath(relativePath),
+          }),
+        );
+        return head.ContentLength > 0;
+      } catch (err) {
+        if (isNotFound(err)) return false;
+        throw err;
+      }
     },
     async readByRelativePath(relativePath) {
       try {
