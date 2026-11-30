@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { beforeEach, describe, expect, test } from "bun:test";
 
 import * as db from "./fakeDb.js";
@@ -6,13 +8,16 @@ import { call, setLatency } from "./fakeDb.js";
 beforeEach(() => db.reset());
 
 const ADMIN = 1;
+// Made up on every run, so no password is ever written in the file.
+const FIRST = randomUUID();
+const CHANGED = randomUUID();
 const user = (body) => call("/v1/User", { as: ADMIN, body });
 const login = (Username, Password) =>
   call("/v1/User", { body: { Mode: "Login", Username, Password } });
 const DETAILS = { Name: "Omi", Mobile: "9000000060", Role: "OfficeStaff" };
 const add = async (Username = "omi") =>
-  (await user({ Mode: "Add", ...DETAILS, Username, Password: "test-password" }))
-    .obj.userId;
+  (await user({ Mode: "Add", ...DETAILS, Username, Password: FIRST })).obj
+    .userId;
 const update = (UserId, extra) =>
   user({ Mode: "Update", UserId, ...DETAILS, ...extra });
 
@@ -24,15 +29,15 @@ describe("changing a username", () => {
       expect(res.status).not.toBe(200);
       expect(res.message).toContain("new password");
     }
-    expect((await login("omi", "test-password")).status).toBe(200);
+    expect((await login("omi", FIRST)).status).toBe(200);
   });
 
   test("works with a new password", async () => {
     const id = await add();
     expect(
-      (await update(id, { Username: "omi2", Password: "password123" })).status,
+      (await update(id, { Username: "omi2", Password: CHANGED })).status,
     ).toBe(200);
-    expect((await login("omi2", "password123")).status).toBe(200);
+    expect((await login("omi2", CHANGED)).status).toBe(200);
   });
 
   test("is not needed to edit other details", async () => {
@@ -40,12 +45,12 @@ describe("changing a username", () => {
     expect(
       (await update(id, { Username: " omi ", Designation: "Lead" })).status,
     ).toBe(200);
-    expect((await login("omi", "test-password")).status).toBe(200);
+    expect((await login("omi", FIRST)).status).toBe(200);
   });
 
   test("spaces around a username do not break the login", async () => {
     await add("  spaced  ");
-    expect((await login("spaced", "test-password")).status).toBe(200);
+    expect((await login("spaced", FIRST)).status).toBe(200);
   });
 });
 
