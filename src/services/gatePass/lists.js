@@ -1,6 +1,14 @@
 // Reading passes and their photos.
 import { executeScalar, query, queryFirst } from "../../db/index.js";
 import { FORBIDDEN, MSG_FORBIDDEN } from "../../utils/constants.js";
+import {
+  likePattern,
+  paging,
+  realDay,
+  searchText,
+  startOfDay,
+  viewerOffset,
+} from "../../utils/listFilters.js";
 import { listed, refused, succeeded } from "../../utils/response.js";
 import { tryGetStorage } from "../storage/index.js";
 
@@ -64,57 +72,16 @@ async function listPasses(guardId = null) {
 export const listByGuard = (guardId) => listPasses(guardId);
 export const listAll = () => listPasses();
 
-const MAX_PAGE_SIZE = 100;
-const MAX_PAGE = 1_000_000; // keeps the row offset a number SQL accepts
-const DEFAULT_PAGE_SIZE = 20;
-
-const positiveInt = (value, fallback) => {
-  const n = Math.floor(Number(value));
-  return n >= 1 ? n : fallback;
-};
-
-/** "YYYY-MM-DD" if it is a real day, else null. */
-function realDay(value) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value ?? ""))) return null;
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value) ?
-      value
-    : null;
-}
-
-/** Minutes the viewer is ahead of the database clock (UTC). 0 if unusable. */
-export function viewerOffset(value) {
-  const minutes = Number(value);
-  return Number.isInteger(minutes) && minutes >= -720 && minutes <= 840 ?
-      minutes
-    : 0;
-}
-
-const MINUTE_MS = 60_000;
-
-/** The stored time at which the viewer's `day` (plus `add` days) begins. */
-function startOfDay(day, offset, add = 0) {
-  const date = new Date(`${day}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + add);
-  return new Date(date.getTime() - offset * MINUTE_MS);
-}
-
 /**
  * One page of saved passes, newest first.
  * filters: { page, pageSize, from, to, search, pending, tz }
  */
 export async function listPassPage(filters = {}) {
-  const page = Math.min(MAX_PAGE, positiveInt(filters.page, 1));
-  const pageSize = Math.min(
-    MAX_PAGE_SIZE,
-    positiveInt(filters.pageSize, DEFAULT_PAGE_SIZE),
-  );
+  const { page, pageSize } = paging(filters);
   const from = realDay(filters.from);
   const to = realDay(filters.to);
   const offset = viewerOffset(filters.tz);
-  const search = String(filters.search ?? "")
-    .trim()
-    .slice(0, 100);
+  const search = searchText(filters.search);
 
   // Only fixed text is added to the SQL; every value is a parameter.
   const where = ["gp.IsActive = 1"];
@@ -131,8 +98,7 @@ export async function listPassPage(filters = {}) {
     where.push(
       "(gp.GatePassNo LIKE @Search ESCAPE '!' OR u.Name LIKE @Search ESCAPE '!')",
     );
-    // % _ [ are wildcards to LIKE; match them as ordinary characters.
-    params.Search = `%${search.replace(/[!%_[]/g, "!$&")}%`;
+    params.Search = likePattern(search);
   }
   if (filters.pending) where.push("gp.InvoiceNo IS NULL");
   const condition = `WHERE ${where.join(" AND ")}`;

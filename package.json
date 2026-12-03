@@ -1,7 +1,7 @@
 {
   "name": "vimpact-api",
   "version": "1.0.0",
-  "description": "Vimpact Care Gate Pass API (Node.js) \u2014 parity with VimpactCareApi .NET",
+  "description": "Vimpact Care Gate Pass API (Node.js) — parity with VimpactCareApi .NET",
   "type": "module",
   "engines": {
     "node": ">=22.22.1"
@@ -24,12 +24,14 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1179.0",
     "@aws-sdk/s3-request-presigner": "^3.1179.0",
+    "@vercel/functions": "^3.12.0",
     "cors": "^2.8.6",
     "dotenv": "^18.0.10",
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "mssql": "^12.8.3",
-    "multer": "^2.5.0"
+    "multer": "^2.5.0",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

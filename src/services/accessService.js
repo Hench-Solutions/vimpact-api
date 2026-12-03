@@ -1,13 +1,14 @@
 import { query } from "../db/index.js";
-import { ADMIN_ROLE, GUARD_APP } from "../utils/constants.js";
+import { ADMIN_ROLE, GUARD_APP, SUPER_ADMIN_ROLE } from "../utils/constants.js";
 
 /**
  * What an active user may use right now, or null. Read on every request so
  * changes apply at once, so it is one query: one trip to the database.
  */
 export async function getAccess(userId) {
-  // Admin always has every page. Other roles never get Admin-only pages,
-  // whatever is stored. Guard-app roles have no office pages.
+  // Super Admin always has every page. Everyone else has the pages their role
+  // is given; Admin-only pages count for Admin alone, whatever is stored.
+  // Guard-app roles have no office pages.
   const result = await query(
     `SELECT u.UserId, u.Name, r.RoleKey, r.DisplayName, r.AppType,
        p.PageKey, p.SectionTitle, p.Title, p.Path, p.Description, p.IsComingSoon
@@ -15,12 +16,18 @@ export async function getAccess(userId) {
      JOIN dbo.MstRole r ON r.RoleKey = u.Role
      LEFT JOIN dbo.MstPage p
        ON r.AppType <> @GuardApp
-      AND (r.RoleKey = @AdminRole OR (p.IsAdminOnly = 0 AND EXISTS (
-            SELECT 1 FROM dbo.MapRolePage m
-            WHERE m.RoleKey = r.RoleKey AND m.PageKey = p.PageKey)))
+      AND (r.RoleKey = @SuperAdminRole OR (
+            (p.IsAdminOnly = 0 OR r.RoleKey = @AdminRole) AND EXISTS (
+              SELECT 1 FROM dbo.MapRolePage m
+              WHERE m.RoleKey = r.RoleKey AND m.PageKey = p.PageKey)))
      WHERE u.UserId = @UserId AND u.IsActive = 1
      ORDER BY p.SortOrder`,
-    { UserId: userId, AdminRole: ADMIN_ROLE, GuardApp: GUARD_APP },
+    {
+      UserId: userId,
+      SuperAdminRole: SUPER_ADMIN_ROLE,
+      AdminRole: ADMIN_ROLE,
+      GuardApp: GUARD_APP,
+    },
   );
   const rows = result.recordset || [];
   const [user] = rows;

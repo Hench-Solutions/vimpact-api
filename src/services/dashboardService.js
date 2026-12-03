@@ -1,7 +1,8 @@
 import { query, queryFirst } from "../db/index.js";
 import { GUARD_ROLE, PAGES } from "../utils/constants.js";
+import { viewerOffset } from "../utils/listFilters.js";
 import { succeeded } from "../utils/response.js";
-import { listPassPage, viewerOffset } from "./gatePassService.js";
+import { listPassPage } from "./gatePassService.js";
 
 const DAYS = 7;
 

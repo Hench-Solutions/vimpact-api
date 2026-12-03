@@ -6,7 +6,12 @@ export const UNAUTHORIZED = 401;
 export const FORBIDDEN = 403;
 
 // Who may use what is saved in MstRole, MstPage and MapRolePage. Only these are fixed:
-/** Built-in roles: Admin always has every page; Guard uses the guard app. */
+/**
+ * Built-in roles. Super Admin always has every page and is the only one who can
+ * give or change Super Admin. Admin's pages are set in Roles & Pages like any
+ * role's, but only Admin may hold Admin-only pages. Guard uses the guard app.
+ */
+export const SUPER_ADMIN_ROLE = "SuperAdmin";
 export const ADMIN_ROLE = "Admin";
 export const GUARD_ROLE = "Guard";
 /** MstRole.AppType values. */
@@ -18,6 +23,7 @@ export const PAGES = {
   gatePassEntries: "gatepass.entries",
   users: "users.list",
   roles: "users.roles",
+  dataUploads: "data.uploads",
 };
 
 export const MSG_SUCCESS = "Record found.";

@@ -1,8 +1,10 @@
 import { execute, query, queryFirst } from "../db/index.js";
 import {
+  ADMIN_ROLE,
   MSG_DELETED,
   MSG_SAVED,
   OFFICE_APP,
+  SUPER_ADMIN_ROLE,
   VALIDATION_ERROR,
 } from "../utils/constants.js";
 import { refused, succeeded } from "../utils/response.js";
@@ -17,6 +19,9 @@ const KEY_ATTEMPTS = 5;
 const SAME_NAME = `LOWER(DisplayName) = LOWER(@Name) AND (@OwnKey IS NULL OR RoleKey <> @OwnKey)`;
 
 const invalid = (errorMessage) => refused(errorMessage, VALIDATION_ERROR);
+
+/** `user` is the signed-in person's access, as requireAuth sets it. */
+export const isSuperAdmin = (user) => user?.role === SUPER_ADMIN_ROLE;
 
 /** The role stored under exactly this key, or null. */
 export async function getRole(key) {
@@ -34,7 +39,8 @@ export async function getRole(key) {
   };
 }
 
-export async function listRoles() {
+/** Roles, without Super Admin unless a Super Admin is asking. */
+export async function listRoles(user) {
   const roles = await query(
     `SELECT r.RoleKey, r.DisplayName, r.AppType, r.IsSystem,
        (SELECT COUNT(*) FROM dbo.MstUser u WHERE u.Role = r.RoleKey) AS UserCount
@@ -43,18 +49,25 @@ export async function listRoles() {
   );
   const map = await query("SELECT RoleKey, PageKey FROM dbo.MapRolePage");
   return succeeded(
-    (roles.recordset || []).map((row) => ({
-      key: row.RoleKey,
-      name: row.DisplayName,
-      appType: row.AppType,
-      isSystem: !!row.IsSystem,
-      userCount: Number(row.UserCount),
-      pageKeys: (map.recordset || [])
-        .filter((m) => m.RoleKey === row.RoleKey)
-        .map((m) => m.PageKey),
-    })),
+    (roles.recordset || [])
+      .filter((row) => isSuperAdmin(user) || row.RoleKey !== SUPER_ADMIN_ROLE)
+      .map((row) => ({
+        key: row.RoleKey,
+        name: row.DisplayName,
+        appType: row.AppType,
+        isSystem: !!row.IsSystem,
+        canEditPages: canEditPages(row.RoleKey, !!row.IsSystem, user),
+        userCount: Number(row.UserCount),
+        pageKeys: (map.recordset || [])
+          .filter((m) => m.RoleKey === row.RoleKey)
+          .map((m) => m.PageKey),
+      })),
   );
 }
+
+/** Added roles, and Admin's pages if a Super Admin is asking. */
+const canEditPages = (key, isSystem, user) =>
+  !isSystem || (key === ADMIN_ROLE && isSuperAdmin(user));
 
 async function allPages() {
   const result = await query(
@@ -70,8 +83,16 @@ async function allPages() {
   }));
 }
 
-export async function listPages() {
-  return succeeded(await allPages());
+/** The pages this person may see and give: all for a Super Admin, else their own. */
+async function pagesFor(user) {
+  const pages = await allPages();
+  if (isSuperAdmin(user)) return pages;
+  const own = new Set((user?.pages ?? []).map((p) => p.key));
+  return pages.filter((p) => own.has(p.key));
+}
+
+export async function listPages(user) {
+  return succeeded(await pagesFor(user));
 }
 
 async function checkName(name, ownKey = null) {
@@ -85,15 +106,34 @@ async function checkName(name, ownKey = null) {
   return Number(row?.Cnt || 0) > 0 ? NAME_TAKEN : null;
 }
 
-/** Page keys that may be given to a role, or an error message. */
-async function checkPageKeys(pageKeys) {
+/**
+ * The role's new page keys, or an error message. Only pages this person can see
+ * may be given, Admin-only ones to Admin alone; pages they cannot see stay as
+ * they were.
+ */
+async function checkPageKeys(pageKeys, roleKey, user) {
   if (!Array.isArray(pageKeys)) return { error: "PageKeys must be a list." };
+  const visible = await pagesFor(user);
   const allowed = new Set(
-    (await allPages()).filter((p) => !p.adminOnly).map((p) => p.key),
+    visible
+      .filter((p) => !p.adminOnly || roleKey === ADMIN_ROLE)
+      .map((p) => p.key),
   );
   if (!pageKeys.every((key) => allowed.has(key)))
     return { error: "One of the pages cannot be given to this role." };
-  return { keys: [...new Set(pageKeys)] };
+  const seen = new Set(visible.map((p) => p.key));
+  const hidden =
+    roleKey === null ?
+      []
+    : (
+        await query(
+          "SELECT PageKey FROM dbo.MapRolePage WHERE RoleKey = @RoleKey",
+          { RoleKey: roleKey },
+        )
+      ).recordset
+        .map((row) => row.PageKey)
+        .filter((key) => !seen.has(key));
+  return { keys: [...new Set([...pageKeys, ...hidden])] };
 }
 
 /** INSERT for a role's pages, with one parameter per key. */
@@ -147,10 +187,10 @@ async function newKey(name) {
   }
 }
 
-export async function addRole({ Name, PageKeys }) {
+export async function addRole({ Name, PageKeys }, user) {
   const nameError = await checkName(Name);
   if (nameError) return invalid(nameError);
-  const { keys, error } = await checkPageKeys(PageKeys);
+  const { keys, error } = await checkPageKeys(PageKeys, null, user);
   if (error) return invalid(error);
 
   const name = Name.trim();
@@ -181,13 +221,16 @@ export async function addRole({ Name, PageKeys }) {
   }
 }
 
-export async function updateRole({ RoleKey, Name, PageKeys }) {
+export async function updateRole({ RoleKey, Name, PageKeys }, user) {
   const role = await getRole(RoleKey);
   if (!role) return invalid("Role not found.");
-  if (role.isSystem) return invalid("Built-in roles cannot be changed.");
-  const nameError = await checkName(Name, role.key);
+  if (!canEditPages(role.key, role.isSystem, user))
+    return invalid("Built-in roles cannot be changed.");
+  // A built-in role keeps its name; only Admin's pages can change.
+  const name = role.isSystem ? role.name : Name;
+  const nameError = await checkName(name, role.key);
   if (nameError) return invalid(nameError);
-  const { keys, error } = await checkPageKeys(PageKeys);
+  const { keys, error } = await checkPageKeys(PageKeys, role.key, user);
   if (error) return invalid(error);
 
   const pages = insertPages(keys);
@@ -199,7 +242,7 @@ export async function updateRole({ RoleKey, Name, PageKeys }) {
     ],
     {
       RoleKey: role.key,
-      Name: Name.trim(),
+      Name: name.trim(),
       OwnKey: role.key,
       ...pages.params,
     },

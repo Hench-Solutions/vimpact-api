@@ -10,6 +10,15 @@ import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { config, requireS3Config } from "../../config/index.js";
 import { contentTypeFor } from "./contentType.js";
 
+const DUMP_KEY = /^dumps\/[a-z]+\/[0-9a-f-]{36}\.(xlsx|xls)$/;
+
+/** encodeURIComponent leaves ' ( ) * as they are; a header value cannot. */
+const encodeRfc5987 = (text) =>
+  encodeURIComponent(text).replace(
+    /['()*]/g,
+    (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+
 /**
  * Object keys mirror DB/URL paths: gatepass/{No}/{file}
  * (same relative paths as .NET wwwroot).
@@ -60,8 +69,60 @@ export function createS3Storage() {
     return status === 404 || name === "NoSuchKey" || name === "NotFound";
   }
 
+  // Uploaded data files have their own keys and functions, so the photo route,
+  // which only accepts the photo prefix, can never serve one.
+  function dumpKey(path) {
+    if (!DUMP_KEY.test(String(path)))
+      throw Object.assign(new Error("Invalid data file path"), {
+        code: "ENOENT",
+      });
+    return path;
+  }
+
   return {
     name: "s3",
+    /** A link the browser uploads one file to; it must send this Content-Type. */
+    async dumpUploadUrl(path, contentType, expiresInSeconds = 300) {
+      return getSignedUrl(
+        client,
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: dumpKey(path),
+          ContentType: contentType,
+        }),
+        { expiresIn: expiresInSeconds },
+      );
+    },
+    /** The stored size in bytes, or null if the file is not there. */
+    async dumpSize(path) {
+      try {
+        const head = await client.send(
+          new HeadObjectCommand({ Bucket: bucket, Key: dumpKey(path) }),
+        );
+        return head.ContentLength;
+      } catch (err) {
+        if (isNotFound(err)) return null;
+        throw err;
+      }
+    },
+    async dumpRead(path) {
+      const out = await client.send(
+        new GetObjectCommand({ Bucket: bucket, Key: dumpKey(path) }),
+      );
+      return streamToBuffer(out.Body);
+    },
+    /** A short-lived link that saves the file under its original name. */
+    async dumpDownloadUrl(path, fileName, expiresInSeconds = 300) {
+      return getSignedUrl(
+        client,
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: dumpKey(path),
+          ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeRfc5987(fileName)}`,
+        }),
+        { expiresIn: expiresInSeconds },
+      );
+    },
     async writePhoto(gatePassNo, fileName, bytes) {
       const safeNo = String(gatePassNo).replace(/[/\\]/g, "");
       const safeName = String(fileName).replace(/[/\\]/g, "");

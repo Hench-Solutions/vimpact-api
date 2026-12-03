@@ -15,6 +15,8 @@ beforeEach(() => {
 const ADMIN = [1];
 const OFFICE = [1, 2];
 const GUARD = [4];
+// No sample role has been given the upload page, so only Admin has it.
+const OFFICE_WITH_UPLOADS = [1];
 const ENDPOINTS = [
   ["user list", "/v1/User/list", undefined, ADMIN],
   ["user add", "/v1/User", { Mode: "Add", Role: "Admin" }, ADMIN],
@@ -30,6 +32,12 @@ const ENDPOINTS = [
   ["invoice", "/v1/GatePass/invoice", { GatePassId: 10 }, OFFICE],
   ["photo file", "/gatepass/010101010/1.jpg", undefined, OFFICE],
   ["pass photos", "/v1/GatePass/10/photos", undefined, [1, 2, 4]],
+  ["upload types", "/v1/Dump/types", undefined, OFFICE_WITH_UPLOADS],
+  ["upload list", "/v1/Dump/list", undefined, OFFICE_WITH_UPLOADS],
+  ["upload detail", "/v1/Dump/1", undefined, OFFICE_WITH_UPLOADS],
+  ["upload rows", "/v1/Dump/1/rows", undefined, OFFICE_WITH_UPLOADS],
+  ["upload file", "/v1/Dump/1/file", undefined, OFFICE_WITH_UPLOADS],
+  ["upload actions", "/v1/Dump", { Mode: "Other" }, OFFICE_WITH_UPLOADS],
   ["guard history", "/v1/GatePass/list", undefined, GUARD],
   ["guard actions", "/v1/GatePass", { Mode: "none" }, GUARD],
 ];

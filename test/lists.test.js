@@ -163,7 +163,7 @@ describe("dashboard", () => {
       "PASS003",
       "PASS004",
     ]);
-    expect(obj.users).toMatchObject({ active: 5, guards: 2 });
+    expect(obj.users).toMatchObject({ active: 6, guards: 2 });
   });
 
   test("its days follow the viewer's time zone too", async () => {

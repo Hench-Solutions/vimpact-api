@@ -4,6 +4,7 @@ import { Database } from "bun:sqlite";
 import { mock } from "bun:test";
 import jwt from "jsonwebtoken";
 
+import { DUMP_TYPES } from "../src/services/dumps/types.js";
 import { PAGE_ROWS, ROLE_PAGE_ROWS, ROLE_ROWS } from "./rolesFixture.js";
 
 // Bun loads .env, so overwrite everything that could reach a real service.
@@ -22,6 +23,16 @@ export let deletedFiles = [];
 export let storedFiles = new Set();
 export let storageDown = false;
 export const setStorageDown = (value) => (storageDown = value);
+// Uploaded data files, as storage holds them.
+export let dumpFiles = new Map();
+// A statement matching this fails once, to test a half-finished save.
+let failure = null;
+export const failOn = (pattern, after = 0) => (failure = { pattern, after });
+// Runs `act` once, just after a matching statement: what another worker or
+// person might do at that exact moment.
+let interruption = null;
+export const afterStatement = (pattern, act) =>
+  (interruption = { pattern, act });
 // A delay per query lets concurrent requests interleave, as on a real server.
 let latency = 0;
 export const setLatency = (ms) => (latency = ms);
@@ -33,6 +44,9 @@ export function reset() {
   storedFiles = new Set();
   storageDown = false;
   latency = 0;
+  dumpFiles = new Map();
+  failure = null;
+  interruption = null;
   db = new Database(":memory:", { strict: true });
   db.run(`CREATE TABLE MstUser (UserId INTEGER PRIMARY KEY, Name TEXT, Mobile TEXT,
     Role TEXT COLLATE NOCASE, GateName TEXT, Designation TEXT, Email TEXT,
@@ -56,6 +70,19 @@ export function reset() {
   db.run(
     "CREATE TABLE TrnGatePassPhoto (PhotoId INTEGER PRIMARY KEY, GatePassId INTEGER, FilePath TEXT, TakenAt TEXT, IsActive INTEGER DEFAULT 1)",
   );
+  db.run(`CREATE TABLE TrnDump (DumpId INTEGER PRIMARY KEY AUTOINCREMENT, TypeKey TEXT, FileName TEXT,
+    FilePath TEXT, FileSize INTEGER, FileHash TEXT, Status TEXT, Attempt INTEGER NOT NULL DEFAULT 0,
+    ProcessingStartedAt TEXT, ErrorMessage TEXT, RowTotal INTEGER, PeriodFrom TEXT, PeriodTo TEXT,
+    AccountLast4 TEXT, OpeningBalance REAL, ClosingBalance REAL, UploadedBy INTEGER,
+    UploadedAt TEXT DEFAULT CURRENT_TIMESTAMP, CompletedAt TEXT, IsActive INTEGER DEFAULT 1,
+    DeletedBy INTEGER, DeletedAt TEXT)`);
+  db.run(
+    "CREATE UNIQUE INDEX UX_TrnDump_File ON TrnDump (TypeKey, FileHash) WHERE FileHash IS NOT NULL AND IsActive = 1",
+  );
+  for (const type of Object.values(DUMP_TYPES).filter((t) => t.columns))
+    db.run(
+      `CREATE TABLE ${type.table} (RowId INTEGER PRIMARY KEY AUTOINCREMENT, DumpId INTEGER NOT NULL, ExcelRow INTEGER NOT NULL, IsActive INTEGER NOT NULL DEFAULT 1, ReplacedBy INTEGER, ${type.columns.map((c) => `${c.name}${c.required ? " NOT NULL" : ""}`).join(", ")})`,
+    );
   db.run(`INSERT INTO MstPage VALUES ${PAGE_ROWS}`);
   db.run(`INSERT INTO MstRole VALUES ${ROLE_ROWS}`);
   db.run(`INSERT INTO MapRolePage VALUES ${ROLE_PAGE_ROWS}`);
@@ -65,7 +92,8 @@ export function reset() {
     (3, 'despatch', '9000000003', 'Despatch', 'despatch', 1),
     (4, 'guard A', '9000000004', 'Guard', NULL, 1),
     (5, 'guard B', '9000000005', 'Guard', NULL, 1),
-    (6, 'gone', '9000000006', 'Admin', 'gone', 0)`);
+    (6, 'gone', '9000000006', 'Admin', 'gone', 0),
+    (9, 'super', '9000000009', 'SuperAdmin', 'super', 1)`);
   db.run(
     "INSERT INTO TrnGatePass (GatePassId, GatePassNo, GuardId) VALUES (10, '010101010', 4), (11, '010101011', 5)",
   );
@@ -95,6 +123,7 @@ function run(sql, params = {}) {
   if (/MERGE/.test(sql)) return [newPass(params.GuardId)];
   const statements = sql
     .replace(/dbo\./g, "")
+    .replace(/ WITH \(INDEX\(\w+\)\)/g, "")
     .replace(/SELECT @@ROWCOUNT AS Changed/g, "SELECT changes() AS Changed")
     .replace(
       /\(SELECT TOP 1 ([\w.]+)( FROM [^()]*?ORDER BY \w+)\)/g,
@@ -115,9 +144,15 @@ function run(sql, params = {}) {
       "CAST(julianday(date($2)) - julianday(date($1)) AS INTEGER)",
     )
     .replace(/CONVERT\(varchar\(10\), (datetime\([^()]+\)), 23\)/g, "date($1)")
+    // Dates in uploaded rows are already stored as the text SQL Server would return.
+    .replace(/CONVERT\(varchar\(\d+\), ([\w.]+), (?:23|120)\)/g, "$1")
+    .replace(
+      /DATEADD\(second, (-?\d+), GETDATE\(\)\)/g,
+      "datetime('now', '$1 seconds')",
+    )
     .replace(/--[^\n]*/g, "")
     .replace(/GETDATE\(\)/g, "CURRENT_TIMESTAMP")
-    .replace(/OUTPUT INSERTED\.UserId/i, "")
+    .replace(/OUTPUT INSERTED\.(UserId|DumpId|Attempt)\b/i, "")
     .split(";")
     .map((s) => s.trim())
     .filter(
@@ -140,6 +175,10 @@ function run(sql, params = {}) {
       continue;
     }
     if (/^(UPDATE|INSERT|DELETE)/i.test(statement)) writes.push(statement);
+    if (failure?.pattern.test(statement) && failure.after-- === 0) {
+      failure = null;
+      throw new Error("connection lost");
+    }
     const used = Object.fromEntries(
       Object.entries(params).filter(([name]) =>
         new RegExp(`@${name}\\b`).test(statement),
@@ -149,7 +188,12 @@ function run(sql, params = {}) {
       if (used[name] === undefined) used[name] = null;
       else if (used[name] instanceof Date)
         used[name] = used[name].toISOString().replace("T", " ").slice(0, 19);
-    const prepared = db.query(statement.replace(/@(\w+)/g, "$$$1"));
+    const returning = /OUTPUT INSERTED\.(DumpId|Attempt)\b/i.exec(sql)?.[1];
+    const wantsReturning = returning && /^(INSERT|UPDATE)/i.test(statement);
+    const prepared = db.query(
+      statement.replace(/@(\w+)/g, "$$$1") +
+        (wantsReturning ? ` RETURNING ${returning}` : ""),
+    );
     let result;
     try {
       result = prepared.all(used);
@@ -161,7 +205,12 @@ function run(sql, params = {}) {
     }
     if (/^(UPDATE|INSERT|DELETE)/i.test(statement))
       changed = db.query("SELECT changes() AS n").get().n;
-    if (/^\s*SELECT/i.test(statement)) rows = result;
+    if (interruption?.pattern.test(statement)) {
+      const { act } = interruption;
+      interruption = null;
+      act();
+    }
+    if (/^\s*SELECT/i.test(statement) || wantsReturning) rows = result;
     if (/OUTPUT INSERTED\.UserId/i.test(sql) && /^INSERT/i.test(statement))
       rows = [db.query("SELECT last_insert_rowid() AS UserId").get()];
   }
@@ -169,7 +218,29 @@ function run(sql, params = {}) {
   return rows;
 }
 
+/** Stands in for SQL Server's bulk load with ordinary inserts, in a few steps. */
+const FAKE_BULK_STEP = 50;
+async function fakeBulkInsert(table, columns, rows) {
+  await pause();
+  const names = columns.map((c) => c.name);
+  for (let start = 0; start < rows.length; start += FAKE_BULK_STEP) {
+    const params = {};
+    const values = rows.slice(start, start + FAKE_BULK_STEP).map((row, r) => {
+      const marks = row.map((value, c) => {
+        params[`b${r}_${c}`] = value;
+        return `@b${r}_${c}`;
+      });
+      return `(${marks.join(", ")})`;
+    });
+    run(
+      `INSERT INTO dbo.${table} (${names.join(", ")}) VALUES ${values.join(", ")}`,
+      params,
+    );
+  }
+}
+
 mock.module("../src/db/index.js", () => ({
+  bulkInsert: fakeBulkInsert,
   query: async (s, p) => (await pause(), { recordset: run(s, p) }),
   queryFirst: async (s, p) => (await pause(), run(s, p)[0] ?? null),
   execute: async (s, p) => (await pause(), run(s, p), run.changed),
@@ -189,6 +260,11 @@ const storage = {
     storedFiles.add(path);
     return path;
   },
+  dumpUploadUrl: async (path) => `http://storage.invalid/put/${path}`,
+  dumpSize: async (path) => dumpFiles.get(path)?.length ?? null,
+  dumpRead: async (path) => dumpFiles.get(path),
+  dumpDownloadUrl: async (path, fileName) =>
+    `http://storage.invalid/get/${path}?name=${encodeURIComponent(fileName)}`,
   getUploadPresignedUrl: async (passNo, fileName) => ({
     uploadUrl: "http://storage.invalid/put",
     relativePath: `/gatepass/${passNo}/${fileName}`,

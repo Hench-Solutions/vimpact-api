@@ -32,28 +32,35 @@ VITE_API_URL=http://localhost:8000
 
 ## Endpoint map (.NET → Node)
 
-| Method | Path                       | Auth       | Notes                                              |
-| ------ | -------------------------- | ---------- | -------------------------------------------------- |
-| `POST` | `/v1/Auth`                 | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`  |
-| `POST` | `/v1/User`                 | Admin¹     | Mode: `Add` \| `Update` \| `Login`                 |
-| `GET`  | `/v1/User/list`            | Admin      | Active users                                       |
-| `POST` | `/v1/GatePass`             | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto` |
-| `GET`  | `/v1/GatePass/list`        | Guard      | Guard's own history                                |
-| `GET`  | `/v1/GatePass/all`         | Office     | Office view (all guards)                           |
-| `GET`  | `/v1/GatePass/{id}/photos` | Office/own | Photo URLs                                         |
-| `POST` | `/v1/GatePass/ocr`         | Office     | Google Vision OCR (fills blank fields only)        |
-| `POST` | `/v1/GatePass/invoice`     | Office     | Manual invoice save                                |
-| `GET`  | `/gatepass/**`             | Office     | Photos (streams from S3)                           |
-| `GET`  | `/`                        | —          | Swagger UI                                         |
-| `GET`  | `/health`                  | —          | Liveness                                           |
+| Method | Path                       | Auth       | Notes                                                        |
+| ------ | -------------------------- | ---------- | ------------------------------------------------------------ |
+| `POST` | `/v1/Auth`                 | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`            |
+| `POST` | `/v1/User`                 | Admin¹     | Mode: `Add` \| `Update` \| `Login`                           |
+| `GET`  | `/v1/User/list`            | Admin      | Active users                                                 |
+| `POST` | `/v1/GatePass`             | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto`           |
+| `GET`  | `/v1/GatePass/list`        | Guard      | Guard's own history                                          |
+| `GET`  | `/v1/GatePass/all`         | Office     | Office view (all guards)                                     |
+| `GET`  | `/v1/GatePass/{id}/photos` | Office/own | Photo URLs                                                   |
+| `POST` | `/v1/GatePass/ocr`         | Office     | Google Vision OCR (fills blank fields only)                  |
+| `POST` | `/v1/GatePass/invoice`     | Office     | Manual invoice save                                          |
+| `GET`  | `/gatepass/**`             | Office     | Photos (streams from S3)                                     |
+| `POST` | `/v1/Dump`                 | Uploads²   | `Initiate` \| `Complete` \| `Retry` \| `Cancel` \| `Delete`³ |
+| `GET`  | `/v1/Dump/types`, `/list`  | Uploads²   | File types; upload history                                   |
+| `GET`  | `/v1/Dump/{id}`            | Uploads²   | One upload; also `/rows` and `/file`                         |
+| `GET`  | `/`                        | —          | Swagger UI                                                   |
+| `GET`  | `/health`                  | —          | Liveness                                                     |
+
+² Any role with the Data Uploads page.
+
+³ `Delete` is for Admin only. `Cancel` removes the caller's own upload while its file has not arrived.
 
 ¹ `Mode: Login` is public and returns a token plus the user's role and pages. "Admin" in the table means the Users page, which only Admin has. "Office" means any role with the All Entries page; "own" means a guard's own gate pass. All protected routes need `Authorization: Bearer <token>`. Role and pages are read from the database on each request: a missing or invalid token gives 401, missing access 403.
 
 ## Roles and pages
 
-`MstRole`, `MstPage` and `MapRolePage` hold who can use what. An Admin edits roles under **User Management → Roles & Pages**; `/v1/Role` and `/v1/Me` serve that screen and the sidebar. Only the `Admin` and `Guard` rules, and which page each API route belongs to, are in code.
+`MstRole`, `MstPage` and `MapRolePage` hold who can use what. An Admin edits roles under **User Management → Roles & Pages**; `/v1/Role` and `/v1/Me` serve that screen and the sidebar. Only the `SuperAdmin`, `Admin` and `Guard` rules, and which page each API route belongs to, are in code. Super Admin always has every page, and only a Super Admin can give the Super Admin role, change a Super Admin user, or change Admin's pages. Every other role, Admin included, has the pages given to it in Roles & Pages (Admin-only pages count for Admin alone). Anyone editing roles sees and hands out only pages they have themselves.
 
-These tables already exist in the project database; the repo has no schema or setup scripts. Without them nobody can log in to the office app.
+These tables and the `SuperAdmin` role already exist in the project database; the repo has no schema or setup scripts. Without them nobody can log in to the office app.
 
 - `MstRole`: `RoleKey` (the value in `MstUser.Role`, up to 20 characters), `DisplayName`, `AppType` (`office` or `guard`), `IsSystem`
 - `MstPage`: `PageKey`, `SectionTitle`, `Title`, `Path`, `Description`, `SortOrder`, `IsComingSoon`, `IsAdminOnly`
@@ -108,6 +115,12 @@ AWS_S3_BUCKET=your-bucket
 ```
 
 DB stores relative paths like `/gatepass/{GatePassNo}/1.jpg` (unchanged Guard/office contract). Clients resolve them as `{API_BASE}/gatepass/...`. Uploads write S3 keys `gatepass/{No}/{file}`; `GET /gatepass/**` streams bytes from S3. The photos list API returning `"url": "/gatepass/..."` is expected — relative DB paths, not absolute S3 URLs.
+
+## Data uploads
+
+Bank statement, GRN, vendor payout and invoice (the BUSY sales voucher export Label Printing reads) files. The browser sends the file straight to S3 (`dumps/{type}/{uuid}`) with a link from `Initiate`; `Complete` replies at once and the file is checked and saved in the background (`waitUntil` on Vercel). Rows show only when the whole upload is `completed`; work still `processing` after 3 minutes shows as failed with Retry. `Retry` does the work before it replies, so it does not depend on `waitUntil`. Columns and checks for each type are in `src/services/dumps/`. Files are limited to 20 MB (10 MB for the old `.xls` format) and 50,000 rows; anything over is refused whole. A file is also refused if any of it would be left out: data on a second sheet, a value in a column with no heading, a bank entry below the summary, an Excel error cell, an amount with more than 2 decimal places (3 for invoice quantity and price), or invoice lines that do not add up to the file's Total line. When an upload completes, older rows with the same key are marked `IsActive = 0` and `ReplacedBy` that upload (GRN: IRN ID; payout: invoice and check number; invoice: bill number, all its lines; bank: date, reference, amounts and balance). Deleting the newer upload brings them back. The bucket's CORS rules must allow browser `PUT` with `Content-Type`.
+
+`TrnDump`, `TrnDumpBankRow`, `TrnDumpGrnRow`, `TrnDumpPayoutRow`, `TrnDumpInvoiceRow` (with `IsActive`, `ReplacedBy` and key indexes named `IX_<table>_Key`, which the save and delete name) and the `data.uploads` row in `MstPage` already exist in the project database. A change to a type's columns needs the matching change to its table. Deploy the API before the office app.
 
 ### One-time sync (existing wwwroot → S3)
 

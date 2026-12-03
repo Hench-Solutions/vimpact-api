@@ -7,6 +7,7 @@ import {
   loginUser,
   resetPin,
   setUserActive,
+  superAdminRefusal,
   updateUser,
 } from "../services/usersService.js";
 import { PAGES } from "../utils/constants.js";
@@ -27,6 +28,8 @@ router.post("/", usersPageUnlessLogin, async (req, res, next) => {
     if (body.Mode === "Login") {
       return sendEnvelope(res, await loginUser(body.Username, body.Password));
     }
+    const refusal = await superAdminRefusal(body, req.user);
+    if (refusal) return sendEnvelope(res, refused(refusal));
     if (body.Mode === "Add") {
       return sendEnvelope(res, await addUser(body));
     }
@@ -57,7 +60,7 @@ router.post("/", usersPageUnlessLogin, async (req, res, next) => {
 
 router.get("/list", usersPage, async (req, res, next) => {
   try {
-    return sendEnvelope(res, await listUsers());
+    return sendEnvelope(res, await listUsers(req.user));
   } catch (err) {
     return next(err);
   }

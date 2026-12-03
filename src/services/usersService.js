@@ -4,6 +4,7 @@ import {
   GUARD_APP,
   MSG_SAVED,
   OFFICE_APP,
+  SUPER_ADMIN_ROLE,
   UNAUTHORIZED,
   VALIDATION_ERROR,
 } from "../utils/constants.js";
@@ -11,7 +12,7 @@ import { hashPassword } from "../utils/crypto.js";
 import { listed, refused, succeeded } from "../utils/response.js";
 import { signToken } from "../utils/token.js";
 import { getAccess, toClientAccess } from "./accessService.js";
-import { getRole } from "./roleService.js";
+import { getRole, isSuperAdmin } from "./roleService.js";
 
 async function mobileExists(mobile, excludingUserId) {
   const row = await queryFirst(
@@ -168,14 +169,42 @@ function mapUserListItem(row) {
   };
 }
 
-/** All users, active first; inactive ones are included so they can be re-activated. */
-export async function listUsers() {
-  const result = await query(`
-    SELECT UserId, Name, Mobile, Role, GateName, Designation, Email, Username, IsActive, CreatedAt
+/**
+ * All users, active first; inactive ones are included so they can be
+ * re-activated. Super Admins are listed only to a Super Admin.
+ */
+export async function listUsers(user) {
+  const result = await query(
+    `SELECT UserId, Name, Mobile, Role, GateName, Designation, Email, Username, IsActive, CreatedAt
     FROM dbo.MstUser
-    ORDER BY IsActive DESC, CreatedAt DESC`);
+    WHERE @SeesSuperAdmins = 1 OR Role <> @SuperAdminRole
+    ORDER BY IsActive DESC, CreatedAt DESC`,
+    {
+      SeesSuperAdmins: isSuperAdmin(user) ? 1 : 0,
+      SuperAdminRole: SUPER_ADMIN_ROLE,
+    },
+  );
   const items = (result.recordset || []).map(mapUserListItem);
   return listed(items);
+}
+
+/**
+ * Why this person may not make this change, or null: only a Super Admin gives
+ * the Super Admin role or changes a user who has it.
+ */
+export async function superAdminRefusal(body, user) {
+  if (isSuperAdmin(user)) return null;
+  if (body.Role === SUPER_ADMIN_ROLE)
+    return "Only a Super Admin can give the Super Admin role.";
+  const userId = Number(body.UserId);
+  if (!Number.isInteger(userId) || userId <= 0) return null;
+  const target = await queryFirst(
+    "SELECT Role FROM dbo.MstUser WHERE UserId = @UserId",
+    { UserId: userId },
+  );
+  return target?.Role === SUPER_ADMIN_ROLE ?
+      "Only a Super Admin can change a Super Admin."
+    : null;
 }
 
 export async function addUser(body) {

@@ -9,17 +9,28 @@ export const PAGE_ROWS = `
 ('users.list',       'User Management', 'Users',          '/users',           'Manage staff and guards',           40, 0, 1),
 ('users.roles',      'User Management', 'Roles & Pages',  '/users/roles',     'Choose which pages each role sees', 50, 0, 1),
 ('dispatch.labels',  'Dispatch',        'Label Printing', '/dispatch/labels', 'Print box labels from Excel',       60, 0, 0),
+('data.uploads',     'Data Uploads',    'Data Uploads',   '/data-uploads',    'Upload bank, GRN and payout files', 65, 0, 0),
 ('reports.mis',      'Reports',         'MIS Reports',    '/reports/mis',     'Management reports',                70, 1, 0)
 `;
 
 export const ROLE_ROWS = `
 ('Admin',       'Admin',        'office', 1),
+('SuperAdmin',  'Super Admin',  'office', 1),
 ('OfficeStaff', 'Office Staff', 'office', 0),
 ('Despatch',    'Dispatch',     'office', 0),
 ('Guard',       'Guard',        'guard',  1)
 `;
 
+// Admin's pages are set like any role's; Super Admin needs none.
 export const ROLE_PAGE_ROWS = `
+('Admin',       'dashboard'),
+('Admin',       'gatepass.review'),
+('Admin',       'gatepass.entries'),
+('Admin',       'users.list'),
+('Admin',       'users.roles'),
+('Admin',       'dispatch.labels'),
+('Admin',       'data.uploads'),
+('Admin',       'reports.mis'),
 ('OfficeStaff', 'dashboard'),
 ('OfficeStaff', 'gatepass.review'),
 ('OfficeStaff', 'gatepass.entries'),

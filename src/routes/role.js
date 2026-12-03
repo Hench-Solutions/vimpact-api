@@ -20,7 +20,7 @@ const readRoles = requireAuth((access) =>
 
 const handle = (action) => async (req, res, next) => {
   try {
-    return sendEnvelope(res, await action(req.body || {}));
+    return sendEnvelope(res, await action(req.body || {}, req.user));
   } catch (err) {
     return next(err);
   }
@@ -29,12 +29,12 @@ const handle = (action) => async (req, res, next) => {
 router.get(
   "/list",
   readRoles,
-  handle(() => listRoles()),
+  handle((_, user) => listRoles(user)),
 );
 router.get(
   "/pages",
   manageRoles,
-  handle(() => listPages()),
+  handle((_, user) => listPages(user)),
 );
 
 const ACTIONS = { Add: addRole, Update: updateRole, Delete: deleteRole };

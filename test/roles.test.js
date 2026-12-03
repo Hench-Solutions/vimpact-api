@@ -35,6 +35,7 @@ describe("seeded access matches the old fixed menus", () => {
       "users.list",
       "users.roles",
       "dispatch.labels",
+      "data.uploads",
       "reports.mis",
     ]);
     expect(obj.roleName).toBe("Admin");
@@ -54,10 +55,10 @@ describe("seeded access matches the old fixed menus", () => {
   });
 });
 
-describe("changing a role's pages", () => {
-  const update = (PageKeys) =>
-    save({ Mode: "Update", RoleKey: "Despatch", Name: "Dispatch", PageKeys });
+const update = (PageKeys) =>
+  save({ Mode: "Update", RoleKey: "Despatch", Name: "Dispatch", PageKeys });
 
+describe("changing a role's pages", () => {
   test("applies to the next request of an existing session", async () => {
     expect((await call("/v1/GatePass/all", { as: 3 })).status).toBe(403);
     expect((await update(["gatepass.entries"])).status).toBe(200);
@@ -101,6 +102,153 @@ describe("changing a role's pages", () => {
       ).toBe(400);
       expect((await save({ Mode: "Delete", RoleKey })).status).toBe(400);
     }
+  });
+});
+
+describe("Super Admin and Admin", () => {
+  const SUPER = 9;
+  const pageKeys = async (as) =>
+    (await call("/v1/Role/pages", { as })).obj.map((p) => p.key);
+  const takeFromAdmin = (key) =>
+    db.db.run(
+      `DELETE FROM MapRolePage WHERE RoleKey = 'Admin' AND PageKey = '${key}'`,
+    );
+
+  test("Super Admin has every page without any being given", async () => {
+    db.db.run("DELETE FROM MapRolePage WHERE RoleKey = 'SuperAdmin'");
+    const all = db.db
+      .query("SELECT PageKey FROM MstPage ORDER BY SortOrder")
+      .all();
+    expect(keys((await call("/v1/Me", { as: SUPER })).obj)).toEqual(
+      all.map((p) => p.PageKey),
+    );
+  });
+
+  test("Admin has only the pages its role is given", async () => {
+    takeFromAdmin("data.uploads");
+    expect(keys((await call("/v1/Me", { as: 1 })).obj)).not.toContain(
+      "data.uploads",
+    );
+    expect((await call("/v1/Dump/list", { as: 1 })).status).toBe(403);
+    expect((await call("/v1/Dump/list", { as: SUPER })).status).toBe(200);
+  });
+
+  test("Admin sees and hands out only its own pages; what it cannot see is kept", async () => {
+    takeFromAdmin("data.uploads");
+    expect(await pageKeys(1)).not.toContain("data.uploads");
+    expect(await pageKeys(SUPER)).toContain("data.uploads");
+    expect((await update(["data.uploads"])).status).toBe(400);
+    // A Super Admin gives Dispatch the page; an Admin then edits Dispatch.
+    expect(
+      (
+        await save(
+          {
+            Mode: "Update",
+            RoleKey: "Despatch",
+            Name: "Dispatch",
+            PageKeys: ["dispatch.labels", "data.uploads"],
+          },
+          SUPER,
+        )
+      ).status,
+    ).toBe(200);
+    expect((await update(["dashboard"])).status).toBe(200);
+    expect(keys((await call("/v1/Me", { as: 3 })).obj)).toEqual([
+      "dashboard",
+      "data.uploads",
+    ]);
+  });
+
+  test("only a Super Admin can change Admin's pages; nobody changes Super Admin", async () => {
+    const adminPages = (PageKeys, as) =>
+      save({ Mode: "Update", RoleKey: "Admin", Name: "Admin", PageKeys }, as);
+    expect((await adminPages(["dashboard"], 1)).status).toBe(400);
+    const kept = ["dashboard", "users.list", "users.roles"];
+    expect((await adminPages(kept, SUPER)).status).toBe(200);
+    expect(keys((await call("/v1/Me", { as: 1 })).obj)).toEqual(kept);
+    for (const as of [1, SUPER]) {
+      const RoleKey = "SuperAdmin";
+      expect(
+        (await save({ Mode: "Update", RoleKey, Name: "x", PageKeys: [] }, as))
+          .status,
+      ).toBe(400);
+      expect((await save({ Mode: "Delete", RoleKey }, as)).status).toBe(400);
+    }
+  });
+
+  test("Admin-only pages can go to the Admin role and no other", async () => {
+    expect(
+      (
+        await save(
+          {
+            Mode: "Update",
+            RoleKey: "Despatch",
+            Name: "Dispatch",
+            PageKeys: ["users.list"],
+          },
+          SUPER,
+        )
+      ).status,
+    ).toBe(400);
+  });
+
+  test("Admin does not see the Super Admin role or its users", async () => {
+    const roleKeys = async (as) =>
+      (await call("/v1/Role/list", { as })).obj.map((r) => r.key);
+    expect(await roleKeys(1)).not.toContain("SuperAdmin");
+    expect(await roleKeys(SUPER)).toContain("SuperAdmin");
+    const users = async (as) =>
+      (await call("/v1/User/list", { as })).obj.map((u) => u.userId);
+    expect(await users(1)).not.toContain(SUPER);
+    expect(await users(SUPER)).toContain(SUPER);
+  });
+
+  test("Admin cannot give the Super Admin role or change a Super Admin", async () => {
+    const user = {
+      Name: "x",
+      Mobile: "9111111111",
+      Username: "x1",
+      Password: "pw",
+    };
+    const add = (as) =>
+      call("/v1/User", {
+        as,
+        body: { Mode: "Add", Role: "SuperAdmin", ...user },
+      });
+    expect((await add(1)).status).toBe(422);
+    const edit = {
+      Mode: "Update",
+      UserId: SUPER,
+      Name: "super",
+      Mobile: "9000000009",
+      Role: "Admin",
+      Username: "super",
+    };
+    expect((await call("/v1/User", { as: 1, body: edit })).status).toBe(422);
+    expect(
+      (
+        await call("/v1/User", {
+          as: 1,
+          body: { Mode: "SetActive", UserId: SUPER, IsActive: false },
+        })
+      ).status,
+    ).toBe(422);
+    expect(
+      (
+        await call("/v1/User", {
+          as: 1,
+          body: {
+            Mode: "Update",
+            UserId: 2,
+            Name: "office",
+            Mobile: "9000000002",
+            Role: "SuperAdmin",
+            Username: "office",
+          },
+        })
+      ).status,
+    ).toBe(422);
+    expect((await add(SUPER)).status).toBe(200);
   });
 });
 

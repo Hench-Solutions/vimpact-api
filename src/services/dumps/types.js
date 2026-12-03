@@ -1,0 +1,173 @@
+// The kinds of file that can be uploaded. Each lists its columns in file order:
+// [heading in the file, column in the database, kind]. A kind ending in "!" must
+// have a value. This one list drives the heading check, the reader, the insert
+// and the row view, so the database table must have the matching columns.
+
+/** Longest value for each text kind; the SQL columns are the same size. */
+export const TEXT_LIMITS = { text: 200, long: 1000 };
+
+/** Decimal places each number kind holds; the SQL columns are the same. */
+export const DECIMAL_PLACES = { money: 2, decimal: 3 };
+
+const BANK_COLUMNS = [
+  ["Date", "TxnDate", "bankdate!"],
+  ["Narration", "Narration", "long"],
+  ["Chq./Ref.No.", "RefNo", "text"],
+  ["Value Dt", "ValueDate", "bankdate!"],
+  ["Withdrawal Amt.", "Withdrawal", "money"],
+  ["Deposit Amt.", "Deposit", "money"],
+  ["Closing Balance", "ClosingBalance", "money!"],
+];
+
+const GRN_COLUMNS = [
+  ["Super Category", "SuperCategory", "text"],
+  ["Category", "Category", "text"],
+  ["Vertical", "Vertical", "text"],
+  ["Receive Completed Remark", "ReceiveCompletedRemark", "long"],
+  ["Invoice Quantity Difference", "InvoiceQuantityDifference", "qty"],
+  ["Tenant ID", "TenantId", "text"],
+  ["Tenant Name", "TenantName", "text"],
+  ["Vendor Site Name", "VendorSiteName", "text"],
+  ["Vendor Site OUID", "VendorSiteOuid", "text"],
+  ["Warehouse Name", "WarehouseName", "text"],
+  ["Warehouse OUID", "WarehouseOuid", "text"],
+  ["Order ID", "OrderId", "text"],
+  ["Consignment ID", "ConsignmentId", "text"],
+  ["IRN ID", "IrnId", "text!"],
+  ["IRN Status", "IrnStatus", "text"],
+  ["Inventory Type", "InventoryType", "text"],
+  ["Marketplace", "Marketplace", "text"],
+  ["Movement Type", "MovementType", "text"],
+  ["Doc ID", "DocId", "text"],
+  ["IRN Created At Date", "IrnCreatedAt", "datetime"],
+  ["Received Quantity", "ReceivedQuantity", "qty"],
+  ["Rejected Quantity", "RejectedQuantity", "qty"],
+  ["Rejection Reason", "RejectionReason", "long"],
+  ["QC Still Unresolved Quantity", "QcUnresolvedQuantity", "qty"],
+  ["Vendor Invoice ID", "VendorInvoiceId", "text"],
+  ["Invoice ID", "InvoiceId", "text"],
+  ["Vendor Invoice Date", "VendorInvoiceDate", "datetime"],
+  ["Invoice Accepted Date", "InvoiceAcceptedDate", "datetime"],
+  ["Handover Type", "HandoverType", "text"],
+  ["Invoice Quantity", "InvoiceQuantity", "qty"],
+  ["Invoice Amount", "InvoiceAmount", "money"],
+];
+
+const PAYOUT_COLUMNS = [
+  ["Legal Entity Name", "LegalEntityName", "text"],
+  ["Business Unit", "BusinessUnit", "text"],
+  ["Vendor Id", "VendorId", "text"],
+  ["Supplier Number", "SupplierNumber", "text"],
+  ["Supplier Name", "SupplierName", "text"],
+  ["Supplier Site", "SupplierSite", "text"],
+  ["Bank Name", "BankName", "text"],
+  ["Ifsc Code", "IfscCode", "text"],
+  ["Bank Account Number", "BankAccountNumber", "text"],
+  ["Po Number", "PoNumber", "text"],
+  ["Invoice Number", "InvoiceNumber", "text!"],
+  ["Original Invoice Number", "OriginalInvoiceNumber", "text"],
+  ["Invoice Type", "InvoiceType", "text"],
+  ["Invoice Date", "InvoiceDate", "date"],
+  ["Invoice Approval Status", "InvoiceApprovalStatus", "text"],
+  ["Invoice Amount", "InvoiceAmount", "money"],
+  ["Erp Id", "ErpId", "text"],
+  ["Currency", "Currency", "text"],
+  ["Tds Amount", "TdsAmount", "money"],
+  ["Unpaid Amount", "UnpaidAmount", "money"],
+  ["Pay Group", "PayGroup", "text"],
+  ["Check Number", "CheckNumber", "text!"],
+  ["Check Status", "CheckStatus", "text"],
+  ["Payment Date", "PaymentDate", "date"],
+  ["Payment Amount", "PaymentAmount", "money!"],
+  ["Payment Description", "PaymentDescription", "long"],
+  ["Check Cleared Date", "CheckClearedDate", "date"],
+  ["Zero Payment Number", "ZeroPaymentNumber", "text"],
+  ["Utr Number", "UtrNumber", "text"],
+  ["Bank Charges", "BankCharges", "money"],
+  ["Bank Clearance Date", "BankClearanceDate", "date"],
+  ["Bank Rejected Reason", "BankRejectedReason", "long"],
+  ["Scf Nonscf", "ScfNonScf", "text"],
+  ["Vendor Discount Amount", "VendorDiscountAmount", "money"],
+  ["Vendor Net Payable", "VendorNetPayable", "money"],
+];
+
+// BUSY's "List of Sales Vouchers", the same file Label Printing reads.
+const INVOICE_COLUMNS = [
+  ["Date", "InvoiceDate", "date!"],
+  ["PO NUMBER", "PoNumber", "text"],
+  ["Docket No / Gr No", "DocketNo", "text"],
+  ["TRANSPORTER", "Transporter", "text"],
+  ["Vch/Bill No", "BillNo", "text!"],
+  ["Particulars", "Particulars", "text"],
+  ["Sku Code", "SkuCode", "text"],
+  ["Item Details", "ItemDetails", "long!"],
+  ["CASE / BOX", "Boxes", "qty"],
+  ["Qty.", "Quantity", "decimal"],
+  ["Unit", "Unit", "text"],
+  ["Price", "Price", "decimal"],
+  ["Amount", "Amount", "money"],
+  ["AMT WITH GST", "AmountWithGst", "money"],
+];
+
+const toColumns = (list) =>
+  list.map(([heading, name, kind]) => ({
+    heading,
+    name,
+    kind: kind.replace("!", ""),
+    required: kind.endsWith("!"),
+  }));
+
+/**
+ * Table and column names here are the only text ever placed in the upload SQL.
+ * `key`: a later upload with the same values replaces the older rows.
+ */
+export const DUMP_TYPES = {
+  bank: {
+    label: "Bank statement",
+    table: "TrnDumpBankRow",
+    columns: toColumns(BANK_COLUMNS),
+    search: ["Narration", "RefNo"],
+    // Reference numbers repeat, but not together with the amounts and balance.
+    key: ["TxnDate", "RefNo", "Withdrawal", "Deposit", "ClosingBalance"],
+  },
+  grn: {
+    label: "GRN",
+    table: "TrnDumpGrnRow",
+    columns: toColumns(GRN_COLUMNS),
+    search: [
+      "IrnId",
+      "VendorInvoiceId",
+      "InvoiceId",
+      "OrderId",
+      "WarehouseName",
+    ],
+    periodColumn: "IrnCreatedAt",
+    key: ["IrnId"],
+  },
+  payout: {
+    label: "Vendor payout",
+    table: "TrnDumpPayoutRow",
+    columns: toColumns(PAYOUT_COLUMNS),
+    search: ["InvoiceNumber", "CheckNumber", "UtrNumber", "PoNumber", "ErpId"],
+    periodColumn: "PaymentDate",
+    // One invoice can be paid in parts, each with its own check number.
+    key: ["InvoiceNumber", "CheckNumber"],
+  },
+  invoice: {
+    label: "Invoice",
+    table: "TrnDumpInvoiceRow",
+    columns: toColumns(INVOICE_COLUMNS),
+    search: ["BillNo", "PoNumber", "DocketNo", "SkuCode", "Particulars"],
+    periodColumn: "InvoiceDate",
+    // An invoice sent again replaces all of its earlier item lines.
+    key: ["BillNo"],
+  },
+};
+
+/** Text only: hasOwn would turn a list like ["grn"] into "grn". */
+export const isTypeKey = (key) =>
+  typeof key === "string" && Object.hasOwn(DUMP_TYPES, key);
+
+/** The type's definition if its files can be uploaded, else null. */
+export const readyType = (key) =>
+  isTypeKey(key) && DUMP_TYPES[key].columns ? DUMP_TYPES[key] : null;

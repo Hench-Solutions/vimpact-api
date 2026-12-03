@@ -182,4 +182,45 @@ export async function executeScalar(sqlText, params = {}) {
   return values.length ? values[0] : null;
 }
 
+/** Column kinds bulkInsert accepts, as SQL Server types. */
+const BULK_TYPES = {
+  int: () => sql.Int,
+  qty: () => sql.Int,
+  text: () => sql.NVarChar(200),
+  long: () => sql.NVarChar(1000),
+  money: () => sql.Decimal(18, 2),
+  decimal: () => sql.Decimal(18, 3),
+  date: () => sql.Date,
+  bankdate: () => sql.Date,
+  datetime: () => sql.DateTime2(0),
+};
+const DATE_KINDS = new Set(["date", "bankdate", "datetime"]);
+
+/** "YYYY-MM-DD[ HH:mm:ss]" as that same time in UTC, which the driver stores unchanged. */
+const asUtc = (text) =>
+  new Date(
+    `${text.replace(" ", "T")}${text.length === 10 ? "T00:00:00" : ""}Z`,
+  );
+
+/**
+ * Sends many rows to one table in a single trip (SQL Server's bulk load), all or
+ * none. `columns` are { name, kind, nullable }; each row is an array in that
+ * order. The table name must be fixed text, never user input.
+ */
+export async function bulkInsert(tableName, columns, rows) {
+  const pool = await getPool();
+  const table = new sql.Table(`dbo.${tableName}`);
+  table.create = false;
+  for (const { name, kind, nullable } of columns)
+    table.columns.add(name, BULK_TYPES[kind](), { nullable });
+  for (const row of rows)
+    table.rows.add(
+      ...row.map((value, i) =>
+        value != null && DATE_KINDS.has(columns[i].kind) ? asUtc(value) : value,
+      ),
+    );
+  // checkConstraints keeps the foreign keys checked, and needs no extra rights.
+  await pool.request().bulk(table, { checkConstraints: true, keepNulls: true });
+}
+
 export { sql };
