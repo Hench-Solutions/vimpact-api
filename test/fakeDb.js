@@ -145,7 +145,10 @@ function run(sql, params = {}) {
     )
     .replace(/CONVERT\(varchar\(10\), (datetime\([^()]+\)), 23\)/g, "date($1)")
     // Dates in uploaded rows are already stored as the text SQL Server would return.
-    .replace(/CONVERT\(varchar\(\d+\), ([\w.]+), (?:23|120)\)/g, "$1")
+    .replace(
+      /CONVERT\(varchar\(\d+\), ((?:MIN\()?[\w.]+\)?), (?:23|120)\)/g,
+      "$1",
+    )
     .replace(
       /DATEADD\(second, (-?\d+), GETDATE\(\)\)/g,
       "datetime('now', '$1 seconds')",

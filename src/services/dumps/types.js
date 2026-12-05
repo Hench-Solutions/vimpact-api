@@ -119,19 +119,21 @@ const toColumns = (list) =>
 
 /**
  * Table and column names here are the only text ever placed in the upload SQL.
- * `key`: a later upload with the same values replaces the older rows.
+ * Labels are the client's document names. `periodColumn`: the document's own
+ * date. `key`: a later upload with the same values replaces the older rows.
  */
 export const DUMP_TYPES = {
   bank: {
-    label: "Bank statement",
+    label: "Bank Statement - HDFC",
     table: "TrnDumpBankRow",
     columns: toColumns(BANK_COLUMNS),
     search: ["Narration", "RefNo"],
+    periodColumn: "TxnDate",
     // Reference numbers repeat, but not together with the amounts and balance.
     key: ["TxnDate", "RefNo", "Withdrawal", "Deposit", "ClosingBalance"],
   },
   grn: {
-    label: "GRN",
+    label: "IRN - Flipkart",
     table: "TrnDumpGrnRow",
     columns: toColumns(GRN_COLUMNS),
     search: [
@@ -145,7 +147,7 @@ export const DUMP_TYPES = {
     key: ["IrnId"],
   },
   payout: {
-    label: "Vendor payout",
+    label: "VPR - Flipkart",
     table: "TrnDumpPayoutRow",
     columns: toColumns(PAYOUT_COLUMNS),
     search: ["InvoiceNumber", "CheckNumber", "UtrNumber", "PoNumber", "ErpId"],
@@ -161,6 +163,18 @@ export const DUMP_TYPES = {
     periodColumn: "InvoiceDate",
     // An invoice sent again replaces all of its earlier item lines.
     key: ["BillNo"],
+    // Viewed one row per invoice; its item lines open on request.
+    group: {
+      key: "BillNo",
+      header: [
+        "InvoiceDate",
+        "Particulars",
+        "PoNumber",
+        "DocketNo",
+        "Transporter",
+      ],
+      sums: ["Boxes", "Quantity", "Amount", "AmountWithGst"],
+    },
   },
 };
 

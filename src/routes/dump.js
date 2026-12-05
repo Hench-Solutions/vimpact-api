@@ -12,6 +12,7 @@ import {
   fileLink,
   getDump,
   listDumps,
+  listRecords,
   listRows,
   listTypes,
 } from "../services/dumps/views.js";
@@ -45,6 +46,10 @@ router.get(
 router.get(
   "/list",
   reply((req) => listDumps(req.query, canDelete(req.user))),
+);
+router.get(
+  "/records",
+  reply((req) => listRecords(req.query)),
 );
 router.get(
   "/:id",

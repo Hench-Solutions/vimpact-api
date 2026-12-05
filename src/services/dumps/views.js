@@ -75,6 +75,9 @@ export const listTypes = () =>
       label: type.label,
       available: !!type.columns,
       note: type.unavailable ?? null,
+      // The browser checks a file's headings before sending it.
+      headings: type.columns?.map((c) => c.heading) ?? [],
+      columns: type.columns ? viewColumns(type) : [],
     })),
   );
 
@@ -140,6 +143,24 @@ async function findDump(value) {
 const columnsOf = (type) =>
   type.columns.map(({ name, heading, kind }) => ({ name, heading, kind }));
 
+const columnOf = (type, name) => type.columns.find((c) => c.name === name);
+
+/** The columns of the usual view: one row per invoice where a type has that. */
+function viewColumns(type) {
+  const { group } = type;
+  if (!group) return columnsOf(type);
+  const pick = (name) => {
+    const { heading, kind } = columnOf(type, name);
+    return { name, heading, kind };
+  };
+  return [
+    pick(group.key),
+    ...group.header.map(pick),
+    { name: "ItemCount", heading: "Items", kind: "qty" },
+    ...group.sums.map(pick),
+  ];
+}
+
 export async function getDump(value, canDelete = false) {
   const row = await findDump(value);
   if (!row) return refused(NOT_FOUND);
@@ -150,38 +171,62 @@ export async function getDump(value, canDelete = false) {
   const counts = await queryFirst(
     `SELECT
        (SELECT COUNT(*) FROM dbo.${type.table} WHERE DumpId = @DumpId AND IsActive = 0) AS ReplacedRows,
-       (SELECT COUNT(*) FROM dbo.${type.table} WHERE ReplacedBy = @DumpId) AS ReplacedOlder`,
+       (SELECT COUNT(*) FROM dbo.${type.table} WHERE ReplacedBy = @DumpId) AS ReplacedOlder${
+         type.group ?
+           `,
+       (SELECT COUNT(DISTINCT ${type.group.key}) FROM dbo.${type.table} WHERE DumpId = @DumpId) AS GroupCount`
+         : ""
+       }`,
     { DumpId: dump.dumpId },
   );
   return succeeded({
     ...dump,
-    columns: columnsOf(type),
+    columns: viewColumns(type),
+    grouped: !!type.group,
     replacedRows: Number(counts?.ReplacedRows || 0),
     replacedOlder: Number(counts?.ReplacedOlder || 0),
+    // Invoices in an invoice upload; its rows are their item lines.
+    invoiceCount: type.group ? Number(counts?.GroupCount || 0) : null,
   });
 }
 
 /** Dates leave the database as text, so no time zone can move them. */
-function selectColumn({ name, kind }) {
+function selectColumn({ name, kind }, value = name) {
   if (kind === "date" || kind === "bankdate")
-    return `CONVERT(varchar(10), ${name}, 23) AS ${name}`;
+    return `CONVERT(varchar(10), ${value}, 23) AS ${name}`;
   if (kind === "datetime")
-    return `CONVERT(varchar(19), ${name}, 120) AS ${name}`;
-  return name;
+    return `CONVERT(varchar(19), ${value}, 120) AS ${name}`;
+  return `${value} AS ${name}`;
 }
 
-/** One page of an upload's rows. Only a completed upload has rows to show. */
-export async function listRows(value, filters = {}) {
-  const dump = await findDump(value);
-  if (!dump) return refused(NOT_FOUND);
-  if (dump.Status !== "completed")
-    return refused("This upload has no saved rows.");
-  const type = readyType(dump.TypeKey);
+/** One row per invoice of each upload: its details, item count and totals. */
+function groupedSelect(type) {
+  const { group } = type;
+  return [
+    "DumpId",
+    group.key,
+    ...group.header.map((name) =>
+      selectColumn(columnOf(type, name), `MIN(${name})`),
+    ),
+    "COUNT(*) AS ItemCount",
+    ...group.sums.map((name) => `SUM(${name}) AS ${name}`),
+    "MAX(ReplacedBy) AS ReplacedBy",
+  ].join(", ");
+}
+
+/**
+ * One page of rows, or of invoices when `grouped`. Only fixed text is added to
+ * the SQL; every value is a parameter.
+ */
+async function pageOfRows(
+  type,
+  where,
+  params,
+  filters,
+  { grouped, latestFirst },
+) {
   const { page, pageSize } = paging(filters);
   const search = searchText(filters.search);
-
-  const where = ["DumpId = @DumpId"];
-  const params = { DumpId: dump.DumpId };
   if (search) {
     where.push(
       `(${type.search.map((name) => `${name} LIKE @Search ESCAPE '!'`).join(" OR ")})`,
@@ -189,22 +234,101 @@ export async function listRows(value, filters = {}) {
     params.Search = likePattern(search);
   }
   const from = `FROM dbo.${type.table} WHERE ${where.join(" AND ")}`;
+  const groupBy = grouped ? `GROUP BY DumpId, ${type.group.key}` : "";
+  const date = type.periodColumn;
+  const order =
+    grouped ?
+      latestFirst ? `MIN(${date}) DESC, MIN(RowId) DESC`
+      : "MIN(RowId)"
+    : latestFirst ? `${date} DESC, RowId DESC`
+    : "RowId";
+  const columns =
+    grouped ?
+      groupedSelect(type)
+    : `RowId, DumpId, ExcelRow, ReplacedBy, ${type.columns.map((c) => selectColumn(c)).join(", ")}`;
 
   const [count, result] = await Promise.all([
-    queryFirst(`SELECT COUNT(*) AS Cnt ${from}`, params),
+    queryFirst(
+      grouped ?
+        `SELECT COUNT(*) AS Cnt FROM (SELECT 1 AS One ${from} ${groupBy}) g`
+      : `SELECT COUNT(*) AS Cnt ${from}`,
+      params,
+    ),
     query(
-      `SELECT RowId, ExcelRow, ReplacedBy, ${type.columns.map(selectColumn).join(", ")} ${from}
-       ORDER BY RowId
+      `SELECT ${columns} ${from} ${groupBy}
+       ORDER BY ${order}
        OFFSET @Skip ROWS FETCH NEXT @Take ROWS ONLY`,
       { ...params, Skip: (page - 1) * pageSize, Take: pageSize },
     ),
   ]);
   return succeeded({
-    columns: columnsOf(type),
+    columns: grouped ? viewColumns(type) : columnsOf(type),
+    grouped,
     items: result.recordset || [],
     total: Number(count?.Cnt || 0),
     page,
     pageSize,
+  });
+}
+
+/**
+ * One page of an upload's rows; for invoices, one row per invoice unless
+ * `bill` asks for one invoice's items. Only a completed upload has rows.
+ */
+export async function listRows(value, filters = {}) {
+  const dump = await findDump(value);
+  if (!dump) return refused(NOT_FOUND);
+  if (dump.Status !== "completed")
+    return refused("This upload has no saved rows.");
+  const type = readyType(dump.TypeKey);
+  const where = ["DumpId = @DumpId"];
+  const params = { DumpId: dump.DumpId };
+  const bill = typeof filters.bill === "string" ? filters.bill : null;
+  if (type.group && bill !== null) {
+    where.push(`${type.group.key} = @Key`);
+    params.Key = bill;
+  }
+  return pageOfRows(type, where, params, filters, {
+    grouped: !!type.group && bill === null,
+    latestFirst: false,
+  });
+}
+
+const LAST_DAY = "9999-12-31";
+
+/** The day after "YYYY-MM-DD", so a date-and-time column includes the whole last day. */
+const dayAfter = (day) =>
+  new Date(Date.parse(`${day}T00:00:00Z`) + 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+
+/**
+ * Current rows of one document type across every upload that counts, newest
+ * first: replaced rows and rows of deleted or unfinished uploads are left out.
+ * filters: { type, search, from, to, page, pageSize }; dates are the document's own.
+ */
+export async function listRecords(filters = {}) {
+  const type = readyType(filters.type);
+  if (!type) return refused("Choose a document.");
+  const where = [
+    "IsActive = 1",
+    "DumpId IN (SELECT DumpId FROM dbo.TrnDump WHERE IsActive = 1 AND Status = 'completed')",
+  ];
+  const params = {};
+  const from = realDay(filters.from);
+  const to = realDay(filters.to);
+  if (from) {
+    where.push(`${type.periodColumn} >= @From`);
+    params.From = from;
+  }
+  // The last day a date can be has no day after it, and needs no upper bound.
+  if (to && to < LAST_DAY) {
+    where.push(`${type.periodColumn} < @Before`);
+    params.Before = dayAfter(to);
+  }
+  return pageOfRows(type, where, params, filters, {
+    grouped: !!type.group,
+    latestFirst: true,
   });
 }
 

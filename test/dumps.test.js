@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeEach, describe, expect, test } from "bun:test";
@@ -11,6 +12,7 @@ import {
   invoiceGrid,
   PAYOUT_HEADERS,
   payoutRow,
+  serial,
   workbook,
 } from "./dumpFixtures.js";
 import * as db from "./fakeDb.js";
@@ -75,7 +77,7 @@ describe("a good file", () => {
     expect(dump).toMatchObject({
       status: "completed",
       typeKey: "bank",
-      typeLabel: "Bank statement",
+      typeLabel: "Bank Statement - HDFC",
       fileName: "statement.xls",
       uploadedBy: "admin",
       rowCount: 3,
@@ -408,6 +410,45 @@ describe("the same file twice", () => {
     expect(count("TrnDumpGrnRow")).toBe(1);
   });
 
+  test("is refused before anything is stored when the browser sends its fingerprint", async () => {
+    const bytes = grnFile();
+    const first = await upload("grn", bytes);
+    const FileHash = createHash("sha256").update(bytes).digest("hex");
+    const res = await post({
+      Mode: "Initiate",
+      TypeKey: "grn",
+      FileName: "copy.xlsx",
+      Size: bytes.length,
+      FileHash,
+    });
+    expect(res.status).toBe(422);
+    expect(res.message).toBe(
+      `This exact file was already uploaded (upload #${first.dumpId}). Nothing was uploaded.`,
+    );
+    expect(count("TrnDump")).toBe(1);
+    // Another type, a deleted upload, or a fingerprint that is not one: allowed.
+    for (const body of [
+      { TypeKey: "payout", FileHash },
+      { TypeKey: "grn", FileHash: "not-a-hash" },
+    ])
+      expect(
+        (await post({ Mode: "Initiate", FileName: "a.xlsx", Size: 9, ...body }))
+          .status,
+      ).toBe(200);
+    await post({ Mode: "Delete", DumpId: first.dumpId });
+    expect(
+      (
+        await post({
+          Mode: "Initiate",
+          TypeKey: "grn",
+          FileName: "a.xlsx",
+          Size: 9,
+          FileHash,
+        })
+      ).status,
+    ).toBe(200);
+  });
+
   test("two at the same moment: exactly one is saved", async () => {
     const bytes = grnFile();
     const a = await begin("grn", bytes);
@@ -568,6 +609,91 @@ describe("the same records uploaded again", () => {
   });
 });
 
+describe("invoice: one row per invoice, its items on request", () => {
+  test("an upload's rows are its invoices with item count and totals", async () => {
+    const dump = await upload("invoice", workbook(invoiceGrid()));
+    expect(await one(dump.dumpId)).toMatchObject({
+      rowCount: 3,
+      invoiceCount: 2,
+    });
+    const rows = (await get(`/${dump.dumpId}/rows`)).obj;
+    expect(rows.grouped).toBe(true);
+    expect(rows.total).toBe(2);
+    expect(rows.items[0]).toMatchObject({
+      DumpId: dump.dumpId,
+      BillNo: "INV/001",
+      InvoiceDate: "2026-10-01",
+      Particulars: "TEST PARTY ONE",
+      ItemCount: 2,
+      Boxes: 3,
+      Quantity: 14,
+      Amount: 245,
+      AmountWithGst: 289.1,
+      ReplacedBy: null,
+    });
+    const items = (await get(`/${dump.dumpId}/rows?bill=INV%2F001`)).obj;
+    expect(items.grouped).toBe(false);
+    expect(items.items.map((r) => r.SkuCode)).toEqual(["SKU1", "SKU2"]);
+  });
+
+  test("searching finds an invoice by any of its lines", async () => {
+    const dump = await upload("invoice", workbook(invoiceGrid()));
+    const found = (await get(`/${dump.dumpId}/rows?search=SKU2`)).obj;
+    expect(found.items.map((r) => r.BillNo)).toEqual(["INV/001"]);
+  });
+});
+
+describe("searching records across uploads", () => {
+  const records = (query) => get(`/records?${query}`).then((r) => r);
+  const irn = (id, amount = 100, day = 25) =>
+    grnRow({
+      "IRN ID": id,
+      "Invoice Amount": amount,
+      "IRN Created At Date": serial(2026, 11, day, 10),
+    });
+
+  test("only current rows of uploads that count, each naming its upload", async () => {
+    const first = await upload("grn", grnFile(irn("A"), irn("B")));
+    const later = await upload("grn", grnFile(irn("B", 200), irn("C")));
+    const gone = await upload("grn", grnFile(irn("D")));
+    await post({ Mode: "Delete", DumpId: gone.dumpId });
+    const res = (await records("type=grn")).obj;
+    expect(res.grouped).toBe(false);
+    expect(res.items.map((r) => [r.IrnId, r.DumpId]).sort()).toEqual([
+      ["A", first.dumpId],
+      ["B", later.dumpId],
+      ["C", later.dumpId],
+    ]);
+    expect((await records("type=grn&search=C")).obj.total).toBe(1);
+  });
+
+  test("dates filter on the document's own date, both ends included", async () => {
+    await upload(
+      "grn",
+      grnFile(irn("A", 1, 20), irn("B", 1, 22), irn("C", 1, 24)),
+    );
+    const ids = async (q) =>
+      (await records(`type=grn&${q}`)).obj.items.map((r) => r.IrnId).sort();
+    expect(await ids("from=2026-11-22&to=2026-11-24")).toEqual(["B", "C"]);
+    expect(await ids("to=2026-11-20")).toEqual(["A"]);
+    expect(await ids("from=nonsense")).toEqual(["A", "B", "C"]);
+    // The last day there is: no day after it to compare with.
+    expect(await ids("to=9999-12-31")).toEqual(["A", "B", "C"]);
+  });
+
+  test("invoices are one row each, across uploads", async () => {
+    await upload("invoice", workbook(invoiceGrid()));
+    const res = (await records("type=invoice")).obj;
+    expect(res.grouped).toBe(true);
+    expect(res.items.map((r) => r.BillNo)).toEqual(["INV/002", "INV/001"]);
+  });
+
+  test("a document type is required", async () => {
+    expect((await records("")).status).toBe(422);
+    expect((await records("type=nope")).status).toBe(422);
+  });
+});
+
 describe("stuck work", () => {
   const stuck = async (minutes) => {
     const { id } = await begin("grn", grnFile());
@@ -647,13 +773,28 @@ describe("history and requests", () => {
     expect((await list("?from=2030-01-01")).total).toBe(0);
   });
 
-  test("types say which can be uploaded", async () => {
+  test("types use the client's document names and give their headings", async () => {
     const types = (await get("/types")).obj;
-    expect(types.map((t) => [t.key, t.available])).toEqual([
-      ["bank", true],
-      ["grn", true],
-      ["payout", true],
-      ["invoice", true],
+    expect(types.map((t) => [t.key, t.label, t.available])).toEqual([
+      ["bank", "Bank Statement - HDFC", true],
+      ["grn", "IRN - Flipkart", true],
+      ["payout", "VPR - Flipkart", true],
+      ["invoice", "Invoice", true],
+    ]);
+    expect(types[1].headings).toEqual(GRN_HEADERS);
+    // Invoice is viewed one row per invoice.
+    expect(types[3].columns.map((c) => c.name)).toEqual([
+      "BillNo",
+      "InvoiceDate",
+      "Particulars",
+      "PoNumber",
+      "DocketNo",
+      "Transporter",
+      "ItemCount",
+      "Boxes",
+      "Quantity",
+      "Amount",
+      "AmountWithGst",
     ]);
   });
 

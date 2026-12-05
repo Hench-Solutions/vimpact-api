@@ -53,7 +53,10 @@ const findDump = (id) =>
   );
 
 /** Reserves an upload and returns a link the browser sends the file to. */
-export async function initiateUpload(userId, { TypeKey, FileName, Size }) {
+export async function initiateUpload(
+  userId,
+  { TypeKey, FileName, Size, FileHash },
+) {
   if (!isTypeKey(TypeKey)) return refused("Choose a file type.");
   if (!readyType(TypeKey))
     return refused("This file type is not supported yet.");
@@ -68,6 +71,20 @@ export async function initiateUpload(userId, { TypeKey, FileName, Size }) {
   if (extension === "xls" && Number(Size) > MAX_XLS_BYTES)
     return refused(XLS_TOO_BIG);
   if (Number(Size) > MAX_FILE_BYTES) return refused(TOO_BIG);
+
+  // The browser's fingerprint of the file only spares a pointless upload; the
+  // stored file's own is checked again when it is saved.
+  if (typeof FileHash === "string" && /^[0-9a-f]{64}$/.test(FileHash)) {
+    const copy = await queryFirst(
+      `SELECT TOP 1 DumpId FROM dbo.TrnDump
+       WHERE TypeKey = @TypeKey AND FileHash = @FileHash AND IsActive = 1`,
+      { TypeKey, FileHash },
+    );
+    if (copy)
+      return refused(
+        `This exact file was already uploaded (upload #${copy.DumpId}). Nothing was uploaded.`,
+      );
+  }
 
   const storage = getStorage(); // before reserving, so a setup problem saves nothing
   // Our own name: the user's file name never becomes part of a storage key.
