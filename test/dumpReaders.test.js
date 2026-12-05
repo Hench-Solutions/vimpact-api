@@ -65,23 +65,33 @@ describe("bank statement", () => {
     expect(JSON.stringify(result)).not.toContain("00000000001234");
   });
 
-  test("a missing entry breaks the running balance", () => {
+  test("a missing entry breaks the running balance, with the figures", () => {
     const entries = [BANK_ENTRIES[0], BANK_ENTRIES[2]];
-    expect(rejection(() => bank({ entries }))).toMatch(/Row 9: .*balance/i);
+    expect(rejection(() => bank({ entries }))).toBe(
+      "Row 9: the closing balance is 5,799.75, but the line before it and this line's amounts give 5,800.25. A line above it may be missing or changed. Nothing was saved.",
+    );
   });
 
-  test("a file cut short does not match its own summary", () => {
+  test("lines removed from the end: the last balance and the summary are both named", () => {
     const entries = BANK_ENTRIES.slice(0, 2);
-    expect(rejection(() => bank({ entries }))).toMatch(/summary/i);
+    expect(rejection(() => bank({ entries }))).toBe(
+      "The last entry's balance is 799.50, but the statement summary's closing balance is 5,799.75. Lines may have been removed from the end or changed. Nothing was saved.",
+    );
   });
 
   test("a first entry that does not follow the opening balance is refused", () => {
-    expect(rejection(() => bank({ opening: 900 }))).toMatch(/balance/i);
+    expect(rejection(() => bank({ opening: 900 }))).toMatch(
+      /Row 8: .*opening balance/i,
+    );
   });
 
-  test("wrong totals or counts are refused", () => {
-    expect(rejection(() => bank({ debits: 1 }))).toMatch(/debits/i);
-    expect(rejection(() => bank({ crCount: 7 }))).toMatch(/count/i);
+  test("wrong totals or counts are refused with both figures", () => {
+    expect(rejection(() => bank({ debits: 1 }))).toBe(
+      "The withdrawals add up to 200.50, but the statement summary's Debits are 1.00. Nothing was saved.",
+    );
+    expect(rejection(() => bank({ crCount: 7 }))).toBe(
+      "The file has 2 withdrawals and 1 deposit, but the statement summary counts 2 and 7. Nothing was saved.",
+    );
   });
 
   test("a statement without its summary is refused", () => {

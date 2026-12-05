@@ -82,11 +82,23 @@ export function readStatement(grid, headingRow) {
   };
 }
 
-/** Checks the entries against each other and the summary; returns the summary. */
+/** An amount in whole cents as the bank prints it: 5,799.75 */
+const money = (inCents) =>
+  (inCents / 100).toLocaleString("en-IN", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const NOTHING_SAVED = " Nothing was saved.";
+
+/**
+ * Checks the entries against each other and the summary; returns the summary.
+ * Each refusal names the figures that disagree, so the cause can be found.
+ */
 export function checkStatement(rows, statement) {
   const { totals, counts } = statement;
   const refuse = (message) => {
-    throw new DumpFileError(message);
+    throw new DumpFileError(message + NOTHING_SAVED);
   };
 
   let balance = cents(totals["opening balance"]);
@@ -94,27 +106,37 @@ export function checkStatement(rows, statement) {
   let credits = 0;
   let debitCount = 0;
   let creditCount = 0;
-  for (const row of rows) {
+  rows.forEach((row, i) => {
     const out = cents(row.Withdrawal ?? 0);
     const into = cents(row.Deposit ?? 0);
     balance += into - out;
-    if (balance !== cents(row.ClosingBalance))
+    const stated = cents(row.ClosingBalance);
+    if (balance !== stated)
       refuse(
-        `Row ${row.ExcelRow}: the closing balance does not follow from the line before. A line may be missing or changed.`,
+        `Row ${row.ExcelRow}: the closing balance is ${money(stated)}, but ${i === 0 ? "the opening balance" : "the line before it"} and this line's amounts give ${money(balance)}. ${i === 0 ? "The statement's first line may be missing or changed." : "A line above it may be missing or changed."}`,
       );
     debits += out;
     credits += into;
     if (out) debitCount++;
     if (into) creditCount++;
-  }
-  if (balance !== cents(totals["closing bal"]))
-    refuse("The last balance does not match the statement summary.");
+  });
+  const closing = cents(totals["closing bal"]);
+  if (balance !== closing)
+    refuse(
+      `The last entry's balance is ${money(balance)}, but the statement summary's closing balance is ${money(closing)}. Lines may have been removed from the end or changed.`,
+    );
   if (debits !== cents(totals.debits))
-    refuse("The withdrawals do not add up to the Debits in the summary.");
+    refuse(
+      `The withdrawals add up to ${money(debits)}, but the statement summary's Debits are ${money(cents(totals.debits))}.`,
+    );
   if (credits !== cents(totals.credits))
-    refuse("The deposits do not add up to the Credits in the summary.");
+    refuse(
+      `The deposits add up to ${money(credits)}, but the statement summary's Credits are ${money(cents(totals.credits))}.`,
+    );
   if (debitCount !== counts["dr count"] || creditCount !== counts["cr count"])
-    refuse("The number of entries does not match the count in the summary.");
+    refuse(
+      `The file has ${plural(debitCount, "withdrawal")} and ${plural(creditCount, "deposit")}, but the statement summary counts ${counts["dr count"]} and ${counts["cr count"]}.`,
+    );
 
   return {
     periodFrom: statement.periodFrom,

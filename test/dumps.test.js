@@ -692,6 +692,32 @@ describe("searching records across uploads", () => {
     expect((await records("")).status).toBe(422);
     expect((await records("type=nope")).status).toBe(422);
   });
+
+  test("all documents at once: each with its total and first rows", async () => {
+    await upload("grn", grnFile(irn("INV/001-IRN"), irn("OTHER")));
+    await upload("invoice", workbook(invoiceGrid()));
+    const res = (await records("type=all&search=INV/001")).obj;
+    expect(res.documents.map((d) => [d.key, d.label, d.total])).toEqual([
+      ["bank", "Bank Statement - HDFC", 0],
+      ["grn", "IRN - Flipkart", 1],
+      ["payout", "VPR - Flipkart", 0],
+      ["invoice", "Invoice", 1],
+    ]);
+    const invoice = res.documents[3];
+    expect(invoice.grouped).toBe(true);
+    expect(invoice.items.map((r) => r.BillNo)).toEqual(["INV/001"]);
+    expect(res.documents[1].items.map((r) => r.IrnId)).toEqual(["INV/001-IRN"]);
+  });
+
+  test("all documents shows at most a few rows of each", async () => {
+    await upload(
+      "grn",
+      grnFile(...Array.from({ length: 12 }, (_, i) => irn(`MANY-${i}`))),
+    );
+    const grn = (await records("type=all&search=MANY")).obj.documents[1];
+    expect(grn.total).toBe(12);
+    expect(grn.items).toHaveLength(5);
+  });
 });
 
 describe("stuck work", () => {

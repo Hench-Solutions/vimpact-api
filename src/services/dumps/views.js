@@ -302,14 +302,8 @@ const dayAfter = (day) =>
     .toISOString()
     .slice(0, 10);
 
-/**
- * Current rows of one document type across every upload that counts, newest
- * first: replaced rows and rows of deleted or unfinished uploads are left out.
- * filters: { type, search, from, to, page, pageSize }; dates are the document's own.
- */
-export async function listRecords(filters = {}) {
-  const type = readyType(filters.type);
-  if (!type) return refused("Choose a document.");
+/** Rows of a document from the search list: current rows of uploads that count, between the dates. */
+function recordFilter(type, filters) {
   const where = [
     "IsActive = 1",
     "DumpId IN (SELECT DumpId FROM dbo.TrnDump WHERE IsActive = 1 AND Status = 'completed')",
@@ -326,10 +320,48 @@ export async function listRecords(filters = {}) {
     where.push(`${type.periodColumn} < @Before`);
     params.Before = dayAfter(to);
   }
+  return { where, params };
+}
+
+/** Rows of each document shown when searching all of them at once. */
+const ALL_PREVIEW_ROWS = 5;
+
+/**
+ * Current rows of one document type across every upload that counts, newest
+ * first: replaced rows and rows of deleted or unfinished uploads are left out.
+ * filters: { type, search, from, to, page, pageSize }; dates are the document's
+ * own. type "all" searches every document at once: { documents: [{ key,
+ * label, total, first rows }] }.
+ */
+export async function listRecords(filters = {}) {
+  if (filters.type === "all") return listAllRecords(filters);
+  const type = readyType(filters.type);
+  if (!type) return refused("Choose a document.");
+  const { where, params } = recordFilter(type, filters);
   return pageOfRows(type, where, params, filters, {
     grouped: !!type.group,
     latestFirst: true,
   });
+}
+
+async function listAllRecords(filters) {
+  const ready = Object.keys(DUMP_TYPES).filter(readyType);
+  const documents = await Promise.all(
+    ready.map(async (key) => {
+      const type = readyType(key);
+      const { where, params } = recordFilter(type, filters);
+      const page = await pageOfRows(
+        type,
+        where,
+        params,
+        { search: filters.search, page: 1, pageSize: ALL_PREVIEW_ROWS },
+        { grouped: !!type.group, latestFirst: true },
+      );
+      const { columns, grouped, items, total } = page.responseObj;
+      return { key, label: type.label, columns, grouped, items, total };
+    }),
+  );
+  return succeeded({ documents });
 }
 
 /** A short-lived link to the original file. */
