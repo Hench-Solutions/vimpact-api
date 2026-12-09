@@ -19,7 +19,7 @@ export const GROUPS = [
   ["FLIPKART IRN (receipt)", "IrnId"],
   ["FLIPKART PAYMENTS & DEBIT NOTES", "FkInvoiceAmount"],
   ["BANK STATEMENT", "BankAmount"],
-  ["BALANCE", "SetOff"],
+  ["RESULT", "Status"],
 ];
 
 export const COLUMNS = [
