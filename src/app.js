@@ -9,7 +9,9 @@ import authRoutes from "./routes/auth.js";
 import dashboardRoutes from "./routes/dashboard.js";
 import dumpRoutes from "./routes/dump.js";
 import gatePassRoutes from "./routes/gatePass.js";
+import labelRoutes from "./routes/label.js";
 import meRoutes from "./routes/me.js";
+import reportRoutes from "./routes/report.js";
 import roleRoutes from "./routes/role.js";
 import userRoutes from "./routes/user.js";
 import { contentTypeFor } from "./services/storage/contentType.js";
@@ -39,6 +41,8 @@ app.use("/v1/Role", roleRoutes);
 app.use("/v1/Me", meRoutes);
 app.use("/v1/Dashboard", dashboardRoutes);
 app.use("/v1/Dump", dumpRoutes);
+app.use("/v1/Label", labelRoutes);
+app.use("/v1/Report", reportRoutes);
 
 // The apps load photos from short-lived S3 links; this direct route is for users with the All Entries page.
 const photoRoute = `/${config.photo.urlPrefix}`;

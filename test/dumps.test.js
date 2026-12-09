@@ -886,3 +886,43 @@ describe("history and requests", () => {
     expect((await get("/list", 2)).status).toBe(200);
   });
 });
+
+describe("Label Printing reads saved invoice uploads", () => {
+  const labels = (path) => call(`/v1/Label${path}`, { as: 3 });
+
+  test("a role with only the labels page sees invoice lines, without prices", async () => {
+    await upload("grn", grnFile());
+    const dump = await upload("invoice", workbook(invoiceGrid()));
+    const list = (await labels("/uploads")).obj;
+    expect(list.map((u) => u.DumpId)).toEqual([dump.dumpId]);
+    const { lines, replaced } = (await labels(`/uploads/${dump.dumpId}`)).obj;
+    expect(replaced).toBe(0);
+    expect(lines.map((l) => l.SkuCode).slice(0, 2)).toEqual(["SKU1", "SKU2"]);
+    expect(lines[1].BillNo).toBe("INV/001");
+    expect(lines[0]).not.toHaveProperty("Price");
+    expect((await get("/list", 3)).status).toBe(403);
+    expect((await get("/records?type=invoice", 3)).status).toBe(403);
+  });
+
+  test("replaced lines are counted, not sent; other uploads are refused", async () => {
+    const grn = await upload("grn", grnFile());
+    const first = await upload("invoice", workbook(invoiceGrid()));
+    await upload("invoice", workbook(invoiceGrid(), "xls"));
+    const old = (await labels(`/uploads/${first.dumpId}`)).obj;
+    expect(old).toEqual({ lines: [], replaced: 3 });
+    for (const id of [grn.dumpId, 999, "abc"])
+      expect((await labels(`/uploads/${id}`)).message).toBe(
+        "Invoice upload not found.",
+      );
+  });
+
+  test("a deleted upload is neither offered nor read", async () => {
+    const dump = await upload("invoice", workbook(invoiceGrid()));
+    await post({ Mode: "Delete", DumpId: dump.dumpId });
+    const list = await labels("/uploads");
+    expect([list.status, list.obj]).toEqual([200, []]);
+    expect((await labels(`/uploads/${dump.dumpId}`)).message).toBe(
+      "Invoice upload not found.",
+    );
+  });
+});

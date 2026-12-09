@@ -24,6 +24,8 @@ export const PAGES = {
   users: "users.list",
   roles: "users.roles",
   dataUploads: "data.uploads",
+  labels: "dispatch.labels",
+  mis: "reports.mis",
 };
 
 export const MSG_SUCCESS = "Record found.";
