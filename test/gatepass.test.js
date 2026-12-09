@@ -13,7 +13,7 @@ const photos = (id) =>
   db.db.query("SELECT * FROM TrnGatePassPhoto WHERE GatePassId = ?").all(id);
 const passCount = () =>
   db.db.query("SELECT COUNT(*) AS n FROM TrnGatePass").get().n;
-const action = (body, as = GUARD) => call("/v1/GatePass", { as, body });
+const action = (body, as = GUARD) => call("/GatePass", { as, body });
 const initiate = (extra = {}, as = GUARD) =>
   action({ Mode: "InitiateUpload", PhotoCount: 2, ...extra }, as);
 const complete = (id, Photos, as = GUARD) =>
@@ -79,7 +79,7 @@ describe("a gate pass is never saved without its photos", () => {
   test("direct submit needs at least one non-empty photo", async () => {
     const before = passCount();
     for (const body of [form(0), form(1, 0)]) {
-      const res = await call("/v1/GatePass", { as: GUARD, form: body });
+      const res = await call("/GatePass", { as: GUARD, form: body });
       expect(res.status).toBe(422);
     }
     expect(passCount()).toBe(before);
@@ -87,7 +87,7 @@ describe("a gate pass is never saved without its photos", () => {
 
   test("direct submit stays hidden if storage fails", async () => {
     db.setStorageDown(true);
-    const res = await call("/v1/GatePass", { as: GUARD, form: form(1) });
+    const res = await call("/GatePass", { as: GUARD, form: form(1) });
     expect(res.status).toBe(500);
     expect(
       db.db
@@ -97,7 +97,7 @@ describe("a gate pass is never saved without its photos", () => {
   });
 
   test("direct submit saves the pass with its photos", async () => {
-    const res = await call("/v1/GatePass", { as: GUARD, form: form(2) });
+    const res = await call("/GatePass", { as: GUARD, form: form(2) });
     expect(res.status).toBe(200);
     expect(pass(res.obj.gatePassId).IsActive).toBe(1);
     expect(photos(res.obj.gatePassId).length).toBe(2);
@@ -151,8 +151,8 @@ describe("retrying an upload", () => {
 });
 
 describe("guard PIN", () => {
-  const auth = (body) => call("/v1/Auth", { body });
-  const user = (body, as = 1) => call("/v1/User", { as, body });
+  const auth = (body) => call("/Auth", { body });
+  const user = (body, as = 1) => call("/User", { as, body });
   const pinHash = () =>
     db.db.query("SELECT PinHash FROM MstUser WHERE UserId = 4").get().PinHash;
   const setPin = (Mobile = "9000000004") =>

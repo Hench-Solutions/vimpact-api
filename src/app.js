@@ -34,15 +34,15 @@ app.use(
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
 
-app.use("/v1/Auth", authRoutes);
-app.use("/v1/User", userRoutes);
-app.use("/v1/GatePass", gatePassRoutes);
-app.use("/v1/Role", roleRoutes);
-app.use("/v1/Me", meRoutes);
-app.use("/v1/Dashboard", dashboardRoutes);
-app.use("/v1/Dump", dumpRoutes);
-app.use("/v1/Label", labelRoutes);
-app.use("/v1/Report", reportRoutes);
+app.use("/Auth", authRoutes);
+app.use("/User", userRoutes);
+app.use("/GatePass", gatePassRoutes);
+app.use("/Role", roleRoutes);
+app.use("/Me", meRoutes);
+app.use("/Dashboard", dashboardRoutes);
+app.use("/Dump", dumpRoutes);
+app.use("/Label", labelRoutes);
+app.use("/Report", reportRoutes);
 
 // The apps load photos from short-lived S3 links; this direct route is for users with the All Entries page.
 const photoRoute = `/${config.photo.urlPrefix}`;

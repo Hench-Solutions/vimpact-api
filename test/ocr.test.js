@@ -33,7 +33,7 @@ afterAll(() => {
 
 const OFFICE = 2;
 const runOcr = () =>
-  call("/v1/GatePass/ocr", { as: OFFICE, body: { GatePassId: 10 } });
+  call("/GatePass/ocr", { as: OFFICE, body: { GatePassId: 10 } });
 const stored = () =>
   db.db
     .query(

@@ -172,15 +172,140 @@ describe("reconciliation rules", () => {
   });
 });
 
-describe("GET /v1/Report/reconciliation", () => {
+describe("POST /Report/reconciliation", () => {
   beforeEach(() => db.reset());
+  const ask = (body, as = 1) =>
+    call("/Report/reconciliation", { as, method: "POST", body });
+  const dump = (type) =>
+    db.db
+      .query(
+        "INSERT INTO TrnDump (TypeKey, FileName, FilePath, Status, UploadedBy, IsActive) VALUES (?, 'f.xlsx', 'p', 'completed', 1, 1) RETURNING DumpId",
+      )
+      .get(type).DumpId;
+  const insert = (table, id, values) =>
+    db.db.run(
+      `INSERT INTO ${table} (DumpId, ExcelRow, ${Object.keys(values).join(", ")}) VALUES (${id}, 1, ${Object.keys(
+        values,
+      )
+        .map(() => "?")
+        .join(", ")})`,
+      Object.values(values),
+    );
+  const bill = (n, amount, day = "2026-11-01") =>
+    insert("TrnDumpInvoiceRow", dump("invoice"), {
+      InvoiceDate: day,
+      BillNo: `VIJ/${n}/2026-27`,
+      Particulars: n === 2 ? "OTHER LTD" : "FLIPKART",
+      ItemDetails: "x",
+      AmountWithGst: amount,
+    });
+  const paid = (n) =>
+    insert("TrnDumpPayoutRow", dump("payout"), {
+      InvoiceNumber: `20261101-29-VIJ/${n}/2026-27`,
+      CheckNumber: `C${n}`,
+      InvoiceType: "STANDARD",
+      InvoiceAmount: 118,
+      TdsAmount: 0,
+      PaymentAmount: 118,
+      PaymentDate: "2026-11-10",
+      UtrNumber: `UTR0000000${n}`,
+      BankCharges: 0,
+    });
+  const deposit = (n) =>
+    insert("TrnDumpBankRow", dump("bank"), {
+      TxnDate: "2026-11-10",
+      ValueDate: "2026-11-10",
+      RefNo: `UTR0000000${n}`,
+      Deposit: 118,
+      ClosingBalance: 1,
+    });
 
-  test("is for the MIS Reports page only", async () => {
-    const admin = await call("/v1/Report/reconciliation", { as: 1 });
-    expect([admin.status, admin.obj.rows]).toEqual([200, []]);
+  test("is for the Invoice Reconciliation page only, and needs something to look for", async () => {
+    const empty = await ask({});
+    expect([empty.status, empty.message]).toEqual([
+      422,
+      "Choose a date range, a status or some text to search.",
+    ]);
+    const some = await ask({ from: "2026-11-01" });
+    expect([some.status, some.obj.rows]).toEqual([200, []]);
     for (const as of [2, 3])
-      expect((await call("/v1/Report/reconciliation", { as })).status).toBe(
-        403,
-      );
+      expect((await ask({ from: "2026-11-01" }, as)).status).toBe(403);
+  });
+
+  test("filters, counts by status, and keeps a closed invoice's status", async () => {
+    bill(1, 100);
+    bill(2, 100);
+    bill(3, 100, "2026-12-01");
+    paid(1);
+    deposit(1);
+    const first = (await ask({ from: "2026-11-01", to: "2026-11-30" })).obj;
+    expect(first.rows.map((r) => [r.BillNo, r.Status, r.SNo])).toEqual([
+      ["VIJ/1/2026-27", "Fully paid", 1],
+      ["VIJ/2/2026-27", "Awaiting IRN", 2],
+    ]);
+    const kept = db.db
+      .query(
+        "SELECT BillNo, Status, IsClosed FROM TrnInvoiceRecon ORDER BY BillNo",
+      )
+      .all();
+    expect(kept).toEqual([
+      { BillNo: "VIJ/1/2026-27", Status: "Fully paid", IsClosed: 1 },
+      { BillNo: "VIJ/2/2026-27", Status: "Awaiting IRN", IsClosed: 0 },
+    ]);
+
+    // The closed invoice is not worked out again: its payment may go, its row stays.
+    db.db.run("DELETE FROM TrnDumpPayoutRow");
+    const again = (await ask({ search: "flipkart", from: "2026-11-01" })).obj;
+    expect(again.rows.map((r) => [r.BillNo, r.Status])).toEqual([
+      ["VIJ/1/2026-27", "Fully paid"],
+      ["VIJ/3/2026-27", "Awaiting IRN"],
+    ]);
+    expect(again.counts).toEqual([
+      { status: "Fully paid", count: 1 },
+      { status: "Awaiting IRN", count: 1 },
+    ]);
+    const only = (await ask({ status: "Awaiting IRN", search: "flipkart" }))
+      .obj;
+    expect(only.rows).toHaveLength(1);
+    expect(only.counts).toHaveLength(2);
+
+    // A changed amount means a different invoice: worked out again.
+    db.db.run(
+      "UPDATE TrnDumpInvoiceRow SET AmountWithGst = 200 WHERE BillNo = 'VIJ/1/2026-27'",
+    );
+    const changed = (await ask({ from: "2026-11-01", to: "2026-11-01" })).obj;
+    expect(changed.rows[0].Status).toBe("Awaiting IRN");
+  });
+
+  test("deleting or correcting a payment file clears the saved statuses", async () => {
+    bill(1, 100);
+    const payout = dump("payout");
+    insert("TrnDumpPayoutRow", payout, {
+      InvoiceNumber: "20261101-29-VIJ/1/2026-27",
+      CheckNumber: "C1",
+      InvoiceType: "STANDARD",
+      InvoiceAmount: 118,
+      TdsAmount: 0,
+      PaymentAmount: 118,
+      PaymentDate: "2026-11-10",
+      UtrNumber: "UTR00000001",
+      BankCharges: 0,
+    });
+    deposit(1);
+    const status = async () =>
+      (await ask({ from: "2026-11-01" }, 9)).obj.rows[0].Status;
+    expect(await status()).toBe("Fully paid");
+    expect(
+      db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n,
+    ).toBe(1);
+    const gone = await call("/Dump", {
+      as: 9,
+      body: { Mode: "Delete", DumpId: payout },
+    });
+    expect(gone.status).toBe(200);
+    expect(
+      db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n,
+    ).toBe(0);
+    expect(await status()).toBe("Awaiting IRN");
   });
 });

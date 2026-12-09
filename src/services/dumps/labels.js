@@ -1,49 +1,68 @@
 // Saved invoice uploads as Label Printing reads them. Prices are left out.
-import { query } from "../../db/index.js";
+import { query, queryFirst } from "../../db/index.js";
+import { realDay } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { dumpId } from "./uploads.js";
 
-const USABLE =
-  "d.TypeKey = 'invoice' AND d.IsActive = 1 AND d.Status = 'completed'";
-
-/** The newest invoice uploads that can be printed from. */
-export async function listLabelUploads() {
-  // shortcut: only the newest 20 are offered, add search when someone needs an older one.
+/**
+ * Item lines of the current invoices dated between `from` and `to`, in sheet
+ * order. A bill a later upload replaced is only there once, as its newest.
+ */
+export async function labelInvoices({ from, to } = {}) {
+  const start = realDay(from);
+  const end = realDay(to);
+  if (!start && !end) return refused("Choose a date range.");
+  const where = [
+    "r.IsActive = 1",
+    "d.TypeKey = 'invoice' AND d.IsActive = 1 AND d.Status = 'completed'",
+  ];
+  const params = {};
+  if (start) {
+    where.push("r.InvoiceDate >= @From");
+    params.From = start;
+  }
+  if (end) {
+    where.push("r.InvoiceDate <= @To");
+    params.To = end;
+  }
   const result = await query(
-    `SELECT TOP 20 d.DumpId, d.FileName,
-       CONVERT(varchar(10), d.PeriodFrom, 23) AS PeriodFrom,
-       CONVERT(varchar(10), d.PeriodTo, 23) AS PeriodTo
-     FROM dbo.TrnDump d WHERE ${USABLE}
-     ORDER BY d.DumpId DESC`,
+    `SELECT r.ExcelRow, CONVERT(varchar(10), r.InvoiceDate, 23) AS InvoiceDate,
+       r.BillNo, r.Particulars, r.PoNumber, r.DocketNo, r.Transporter,
+       r.SkuCode, r.ItemDetails, r.Boxes, r.Quantity, r.Unit
+     FROM dbo.TrnDumpInvoiceRow r
+     JOIN dbo.TrnDump d ON d.DumpId = r.DumpId
+     WHERE ${where.join(" AND ")}
+     ORDER BY r.InvoiceDate, r.DumpId, r.RowId`,
+    params,
   );
-  return succeeded(result.recordset || []);
+  return succeeded({ lines: result.recordset || [] });
 }
 
-/**
- * One upload's item lines in sheet order. Lines a later upload replaced are
- * only counted, so old box counts are not printed.
- */
-export async function labelLines(value) {
+/** How a file saved from the label screen is getting on, for its uploader. */
+export async function invoiceUploadStatus(value) {
   const id = dumpId(value);
-  const result =
+  const row =
     id === null ? null : (
-      await query(
-        `SELECT r.ExcelRow, r.IsActive,
-           CONVERT(varchar(10), r.InvoiceDate, 23) AS InvoiceDate,
-           r.BillNo, r.Particulars, r.PoNumber, r.DocketNo, r.Transporter,
-           r.SkuCode, r.ItemDetails, r.Boxes, r.Quantity, r.Unit
-         FROM dbo.TrnDumpInvoiceRow r
-         JOIN dbo.TrnDump d ON d.DumpId = r.DumpId
-         WHERE r.DumpId = @DumpId AND ${USABLE}
-         ORDER BY r.RowId`,
+      await queryFirst(
+        `SELECT Status, ErrorMessage FROM dbo.TrnDump
+         WHERE DumpId = @DumpId AND TypeKey = 'invoice' AND IsActive = 1`,
         { DumpId: id },
       )
     );
-  const rows = result?.recordset || [];
-  if (!rows.length) return refused("Invoice upload not found.");
-  const lines = rows.filter((r) => r.IsActive);
-  return succeeded({
-    lines: lines.map(({ IsActive: _, ...line }) => line),
-    replaced: rows.length - lines.length,
-  });
+  return row ?
+      succeeded({ status: row.Status, error: row.ErrorMessage })
+    : refused("Upload not found.");
+}
+
+/** Label users may only add invoice files, so the others stay with Data Uploads. */
+export async function isInvoiceUpload(value) {
+  const id = dumpId(value);
+  const row =
+    id === null ? null : (
+      await queryFirst(
+        "SELECT TypeKey FROM dbo.TrnDump WHERE DumpId = @DumpId AND IsActive = 1",
+        { DumpId: id },
+      )
+    );
+  return row?.TypeKey === "invoice";
 }

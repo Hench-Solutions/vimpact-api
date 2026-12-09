@@ -83,6 +83,9 @@ export function reset() {
     db.run(
       `CREATE TABLE ${type.table} (RowId INTEGER PRIMARY KEY AUTOINCREMENT, DumpId INTEGER NOT NULL, ExcelRow INTEGER NOT NULL, IsActive INTEGER NOT NULL DEFAULT 1, ReplacedBy INTEGER, ${type.columns.map((c) => `${c.name}${c.required ? " NOT NULL" : ""}`).join(", ")})`,
     );
+  db.run(
+    "CREATE TABLE TrnInvoiceRecon (BillNo TEXT PRIMARY KEY, InvoiceDate TEXT, BusyAmount REAL, Status TEXT, IsClosed INTEGER, Result TEXT)",
+  );
   db.run(`INSERT INTO MstPage VALUES ${PAGE_ROWS}`);
   db.run(`INSERT INTO MstRole VALUES ${ROLE_ROWS}`);
   db.run(`INSERT INTO MapRolePage VALUES ${ROLE_PAGE_ROWS}`);
@@ -146,7 +149,7 @@ function run(sql, params = {}) {
     .replace(/CONVERT\(varchar\(10\), (datetime\([^()]+\)), 23\)/g, "date($1)")
     // Dates in uploaded rows are already stored as the text SQL Server would return.
     .replace(
-      /CONVERT\(varchar\(\d+\), ((?:MIN\()?[\w.]+\)?), (?:23|120)\)/g,
+      /CONVERT\(varchar\(\d+\), ((?:M(?:IN|AX)\()?[\w.]+\)?), (?:23|120)\)/g,
       "$1",
     )
     .replace(

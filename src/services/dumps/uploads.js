@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { bulkInsert, execute, queryFirst } from "../../db/index.js";
 import { MSG_DELETED, MSG_SAVED } from "../../utils/constants.js";
 import { refused, succeeded } from "../../utils/response.js";
+import { forgetSavedStatuses } from "../reconciliation/report.js";
 import { getStorage } from "../storage/index.js";
 import {
   DumpFileError,
@@ -240,6 +241,16 @@ const alreadyUploaded = (id) =>
     `This exact file was already uploaded${id ? ` (upload #${id})` : ""}.`,
   );
 
+/** Whether rows of earlier uploads were replaced by this one. Not for invoices, which show their own changes. */
+async function replacedRows(type, id) {
+  if (type === readyType("invoice")) return false;
+  const row = await queryFirst(
+    `SELECT COUNT(*) AS Replaced FROM dbo.${type.table} WHERE ReplacedBy = @DumpId`,
+    { DumpId: id },
+  );
+  return row?.Replaced > 0;
+}
+
 /** Reads the stored file and saves all of its rows, or none of them. */
 async function processDump(dump, attempt) {
   const type = readyType(dump.TypeKey);
@@ -270,6 +281,9 @@ async function processDump(dump, attempt) {
     if (!saved) {
       if (await findDump(dump.DumpId)) await fail(dump, attempt, SAVE_BROKE);
       else await clearRows(type, dump.DumpId); // deleted while saving
+    } else if (await replacedRows(type, dump.DumpId)) {
+      // A corrected file: invoices worked out from the old rows are stale.
+      await forgetSavedStatuses();
     }
   } catch (err) {
     await fail(dump, attempt, await explain(dump, hash, err));
@@ -357,5 +371,6 @@ export async function deleteDump(userId, value) {
   if (!changed?.Changed) return refused(NOT_FOUND);
   // Saved rows stay with their hidden upload; half-saved ones are not kept.
   if (dump.Status !== "completed") await clearRows(type, dump.DumpId);
+  else if (type !== readyType("invoice")) await forgetSavedStatuses();
   return succeeded(null, MSG_DELETED);
 }

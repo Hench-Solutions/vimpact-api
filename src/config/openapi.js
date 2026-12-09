@@ -85,7 +85,7 @@ export const openApiSpec = {
         scheme: "bearer",
         bearerFormat: "JWT",
         description:
-          "Token from POST /v1/Auth (guards) or POST /v1/User with Mode Login (office).",
+          "Token from POST /Auth (guards) or POST /User with Mode Login (office).",
       },
     },
     schemas: {
@@ -211,7 +211,7 @@ export const openApiSpec = {
   },
   security: [{ Bearer: [] }],
   paths: {
-    "/v1/Auth": {
+    "/Auth": {
       post: {
         tags: ["Auth"],
         summary: "Guard sign-in: ValidateMobile | SetPin | VerifyPin",
@@ -268,7 +268,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/User": {
+    "/User": {
       post: {
         tags: ["User"],
         summary: "Add | Update | SetActive | ResetPin | Login",
@@ -341,7 +341,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/User/list": {
+    "/User/list": {
       get: {
         tags: ["User"],
         summary: "List all users (active first)",
@@ -354,7 +354,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/Me": {
+    "/Me": {
       get: {
         tags: ["Me"],
         summary: "Signed-in office user's role and pages",
@@ -366,7 +366,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/Role": {
+    "/Role": {
       post: {
         tags: ["Role"],
         summary: "Add | Update | Delete (needs the Roles & Pages page)",
@@ -405,7 +405,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/Role/list": {
+    "/Role/list": {
       get: {
         tags: ["Role"],
         summary: "Roles with their page keys and user counts",
@@ -417,7 +417,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/Role/pages": {
+    "/Role/pages": {
       get: {
         tags: ["Role"],
         summary: "Every page that exists",
@@ -429,7 +429,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/Dashboard": {
+    "/Dashboard": {
       get: {
         tags: ["Dashboard"],
         summary: "Counts and recent gate passes for the pages this role has",
@@ -481,7 +481,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass": {
+    "/GatePass": {
       post: {
         tags: ["GatePass"],
         summary:
@@ -565,7 +565,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass/list": {
+    "/GatePass/list": {
       get: {
         tags: ["GatePass"],
         summary: "List this guard's gate passes",
@@ -578,7 +578,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass/all": {
+    "/GatePass/all": {
       get: {
         tags: ["GatePass"],
         summary: "Gate passes (office)",
@@ -636,7 +636,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass/{gatePassId}": {
+    "/GatePass/{gatePassId}": {
       get: {
         tags: ["GatePass"],
         summary: "One saved gate pass",
@@ -648,7 +648,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass/{gatePassId}/photos": {
+    "/GatePass/{gatePassId}/photos": {
       get: {
         tags: ["GatePass"],
         summary: "Photos for one gate pass",
@@ -663,7 +663,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass/ocr": {
+    "/GatePass/ocr": {
       post: {
         tags: ["GatePass"],
         summary: "Run OCR on the first document of a gate pass",
@@ -695,7 +695,7 @@ export const openApiSpec = {
         },
       },
     },
-    "/v1/GatePass/invoice": {
+    "/GatePass/invoice": {
       post: {
         tags: ["GatePass"],
         summary: "Save invoice details by hand",

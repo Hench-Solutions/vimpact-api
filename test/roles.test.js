@@ -7,8 +7,8 @@ const { hashPassword } = await import("../src/utils/crypto.js");
 beforeEach(() => db.reset());
 
 const keys = (access) => access.pages.map((p) => p.key);
-const save = (body, as = 1) => call("/v1/Role", { as, body });
-const roles = async () => (await call("/v1/Role/list", { as: 1 })).obj;
+const save = (body, as = 1) => call("/Role", { as, body });
+const roles = async () => (await call("/Role/list", { as: 1 })).obj;
 
 describe("seeded access matches the old fixed menus", () => {
   for (const [id, expected, home] of [
@@ -20,14 +20,14 @@ describe("seeded access matches the old fixed menus", () => {
     [3, ["dispatch.labels"], "/dispatch/labels"],
   ]) {
     test(`user ${id}`, async () => {
-      const { obj } = await call("/v1/Me", { as: id });
+      const { obj } = await call("/Me", { as: id });
       expect(keys(obj)).toEqual(expected);
       expect(obj.homePath).toBe(home);
     });
   }
 
   test("Admin gets every page in sidebar order, with names from the database", async () => {
-    const { obj } = await call("/v1/Me", { as: 1 });
+    const { obj } = await call("/Me", { as: 1 });
     expect(keys(obj)).toEqual([
       "dashboard",
       "gatepass.review",
@@ -39,14 +39,14 @@ describe("seeded access matches the old fixed menus", () => {
       "reports.mis",
     ]);
     expect(obj.roleName).toBe("Admin");
-    expect((await call("/v1/Me", { as: 3 })).obj.roleName).toBe("Dispatch");
+    expect((await call("/Me", { as: 3 })).obj.roleName).toBe("Dispatch");
   });
 
   test("login returns the same access plus a token", async () => {
     db.db.run("UPDATE MstUser SET PasswordHash = ? WHERE UserId = 3", [
       hashPassword("despatch", "pw"),
     ]);
-    const res = await call("/v1/User", {
+    const res = await call("/User", {
       body: { Mode: "Login", Username: "despatch", Password: "pw" },
     });
     expect(res.obj.token).toBeString();
@@ -60,16 +60,16 @@ const update = (PageKeys) =>
 
 describe("changing a role's pages", () => {
   test("applies to the next request of an existing session", async () => {
-    expect((await call("/v1/GatePass/all", { as: 3 })).status).toBe(403);
+    expect((await call("/GatePass/all", { as: 3 })).status).toBe(403);
     expect((await update(["gatepass.entries"])).status).toBe(200);
-    expect((await call("/v1/GatePass/all", { as: 3 })).status).not.toBe(403);
+    expect((await call("/GatePass/all", { as: 3 })).status).not.toBe(403);
     expect((await update([])).status).toBe(200);
-    expect((await call("/v1/GatePass/all", { as: 3 })).status).toBe(403);
+    expect((await call("/GatePass/all", { as: 3 })).status).toBe(403);
   });
 
   test("a role with no pages can still read its (empty) access", async () => {
     await update([]);
-    const { status, obj } = await call("/v1/Me", { as: 3 });
+    const { status, obj } = await call("/Me", { as: 3 });
     expect(status).toBe(200);
     expect(obj.pages).toEqual([]);
     expect(obj.homePath).toBeNull();
@@ -88,10 +88,10 @@ describe("changing a role's pages", () => {
 
   test("an Admin-only row added by hand is still ignored", async () => {
     db.db.run("INSERT INTO MapRolePage VALUES ('Despatch', 'users.list')");
-    expect(keys((await call("/v1/Me", { as: 3 })).obj)).toEqual([
+    expect(keys((await call("/Me", { as: 3 })).obj)).toEqual([
       "dispatch.labels",
     ]);
-    expect((await call("/v1/User/list", { as: 3 })).status).toBe(403);
+    expect((await call("/User/list", { as: 3 })).status).toBe(403);
   });
 
   test("Admin and Guard cannot be changed or deleted", async () => {
@@ -108,7 +108,7 @@ describe("changing a role's pages", () => {
 describe("Super Admin and Admin", () => {
   const SUPER = 9;
   const pageKeys = async (as) =>
-    (await call("/v1/Role/pages", { as })).obj.map((p) => p.key);
+    (await call("/Role/pages", { as })).obj.map((p) => p.key);
   const takeFromAdmin = (key) =>
     db.db.run(
       `DELETE FROM MapRolePage WHERE RoleKey = 'Admin' AND PageKey = '${key}'`,
@@ -119,18 +119,18 @@ describe("Super Admin and Admin", () => {
     const all = db.db
       .query("SELECT PageKey FROM MstPage ORDER BY SortOrder")
       .all();
-    expect(keys((await call("/v1/Me", { as: SUPER })).obj)).toEqual(
+    expect(keys((await call("/Me", { as: SUPER })).obj)).toEqual(
       all.map((p) => p.PageKey),
     );
   });
 
   test("Admin has only the pages its role is given", async () => {
     takeFromAdmin("data.uploads");
-    expect(keys((await call("/v1/Me", { as: 1 })).obj)).not.toContain(
+    expect(keys((await call("/Me", { as: 1 })).obj)).not.toContain(
       "data.uploads",
     );
-    expect((await call("/v1/Dump/list", { as: 1 })).status).toBe(403);
-    expect((await call("/v1/Dump/list", { as: SUPER })).status).toBe(200);
+    expect((await call("/Dump/list", { as: 1 })).status).toBe(403);
+    expect((await call("/Dump/list", { as: SUPER })).status).toBe(200);
   });
 
   test("Admin sees and hands out only its own pages; what it cannot see is kept", async () => {
@@ -153,7 +153,7 @@ describe("Super Admin and Admin", () => {
       ).status,
     ).toBe(200);
     expect((await update(["dashboard"])).status).toBe(200);
-    expect(keys((await call("/v1/Me", { as: 3 })).obj)).toEqual([
+    expect(keys((await call("/Me", { as: 3 })).obj)).toEqual([
       "dashboard",
       "data.uploads",
     ]);
@@ -165,7 +165,7 @@ describe("Super Admin and Admin", () => {
     expect((await adminPages(["dashboard"], 1)).status).toBe(400);
     const kept = ["dashboard", "users.list", "users.roles"];
     expect((await adminPages(kept, SUPER)).status).toBe(200);
-    expect(keys((await call("/v1/Me", { as: 1 })).obj)).toEqual(kept);
+    expect(keys((await call("/Me", { as: 1 })).obj)).toEqual(kept);
     for (const as of [1, SUPER]) {
       const RoleKey = "SuperAdmin";
       expect(
@@ -194,11 +194,11 @@ describe("Super Admin and Admin", () => {
 
   test("Admin does not see the Super Admin role or its users", async () => {
     const roleKeys = async (as) =>
-      (await call("/v1/Role/list", { as })).obj.map((r) => r.key);
+      (await call("/Role/list", { as })).obj.map((r) => r.key);
     expect(await roleKeys(1)).not.toContain("SuperAdmin");
     expect(await roleKeys(SUPER)).toContain("SuperAdmin");
     const users = async (as) =>
-      (await call("/v1/User/list", { as })).obj.map((u) => u.userId);
+      (await call("/User/list", { as })).obj.map((u) => u.userId);
     expect(await users(1)).not.toContain(SUPER);
     expect(await users(SUPER)).toContain(SUPER);
   });
@@ -211,7 +211,7 @@ describe("Super Admin and Admin", () => {
       Password: "pw",
     };
     const add = (as) =>
-      call("/v1/User", {
+      call("/User", {
         as,
         body: { Mode: "Add", Role: "SuperAdmin", ...user },
       });
@@ -224,10 +224,10 @@ describe("Super Admin and Admin", () => {
       Role: "Admin",
       Username: "super",
     };
-    expect((await call("/v1/User", { as: 1, body: edit })).status).toBe(422);
+    expect((await call("/User", { as: 1, body: edit })).status).toBe(422);
     expect(
       (
-        await call("/v1/User", {
+        await call("/User", {
           as: 1,
           body: { Mode: "SetActive", UserId: SUPER, IsActive: false },
         })
@@ -235,7 +235,7 @@ describe("Super Admin and Admin", () => {
     ).toBe(422);
     expect(
       (
-        await call("/v1/User", {
+        await call("/User", {
           as: 1,
           body: {
             Mode: "Update",
@@ -259,7 +259,7 @@ describe("adding and deleting roles", () => {
     const res = await add("  Gate Supervisor  ", ["gatepass.entries"]);
     expect(res.status).toBe(200);
     expect(res.obj.key).toBe("GateSupervisor");
-    const user = await call("/v1/User", {
+    const user = await call("/User", {
       as: 1,
       body: {
         Mode: "Add",
@@ -272,7 +272,7 @@ describe("adding and deleting roles", () => {
     });
     expect(user.status).toBe(200);
     expect(
-      (await call("/v1/GatePass/all", { as: user.obj.userId })).status,
+      (await call("/GatePass/all", { as: user.obj.userId })).status,
     ).not.toBe(403);
     expect(
       (await roles()).find((r) => r.key === "GateSupervisor"),
@@ -326,7 +326,7 @@ describe("adding and deleting roles", () => {
 
   test("users can only be given roles that exist, with exact keys", async () => {
     for (const Role of ["Boss", "admin"]) {
-      const res = await call("/v1/User", {
+      const res = await call("/User", {
         as: 1,
         body: {
           Mode: "Add",
@@ -344,7 +344,7 @@ describe("adding and deleting roles", () => {
 
 describe("the last active Admin", () => {
   const move = (UserId, Role) =>
-    call("/v1/User", {
+    call("/User", {
       as: 1,
       body: {
         Mode: "Update",

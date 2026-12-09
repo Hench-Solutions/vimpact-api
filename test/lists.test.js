@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 
 const list = async (query, as = 1) =>
-  (await call(`/v1/GatePass/all${query}`, { as })).obj;
+  (await call(`/GatePass/all${query}`, { as })).obj;
 const numbers = (page) => page.items.map((p) => p.gatePassNo);
 const day = (ago) =>
   db.db.query("SELECT date('now', ?) AS d").get(`-${ago} days`).d;
@@ -109,7 +109,7 @@ describe("paged gate pass list", () => {
 
 describe("one gate pass", () => {
   test("returns its details, including saved invoice fields", async () => {
-    const res = await call("/v1/GatePass/100", { as: 1 });
+    const res = await call("/GatePass/100", { as: 1 });
     expect(res.status).toBe(200);
     expect(res.obj).toMatchObject({
       gatePassId: 100,
@@ -120,7 +120,7 @@ describe("one gate pass", () => {
 
   test("hidden, unknown and malformed ids are not found", async () => {
     for (const id of [10, 9999, "abc"]) {
-      expect((await call(`/v1/GatePass/${id}`, { as: 1 })).status).toBe(422);
+      expect((await call(`/GatePass/${id}`, { as: 1 })).status).toBe(422);
     }
   });
 
@@ -131,17 +131,17 @@ describe("one gate pass", () => {
       [4, 403],
       [2, 200],
     ]) {
-      expect((await call("/v1/GatePass/100", { as })).status).toBe(status);
+      expect((await call("/GatePass/100", { as })).status).toBe(status);
     }
   });
 
   test("does not swallow the other gate pass routes", async () => {
-    expect((await call("/v1/GatePass/list", { as: 4 })).status).toBe(200);
+    expect((await call("/GatePass/list", { as: 4 })).status).toBe(200);
   });
 });
 
 describe("dashboard", () => {
-  const dashboard = (as) => call("/v1/Dashboard", { as });
+  const dashboard = (as) => call("/Dashboard", { as });
 
   test("gives counts, a 7 day series and recent passes", async () => {
     const { obj } = await dashboard(1);
@@ -168,7 +168,7 @@ describe("dashboard", () => {
 
   test("its days follow the viewer's time zone too", async () => {
     for (const tz of [-720, 0, 330, 840]) {
-      const { obj } = await call(`/v1/Dashboard?tz=${tz}`, { as: 1 });
+      const { obj } = await call(`/Dashboard?tz=${tz}`, { as: 1 });
       const expected = db.db
         .query("SELECT date('now', ? || ' minutes') AS d")
         .get(tz).d;

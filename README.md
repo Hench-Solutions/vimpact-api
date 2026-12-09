@@ -32,23 +32,27 @@ VITE_API_URL=http://localhost:8000
 
 ## Endpoint map (.NET → Node)
 
-| Method | Path                       | Auth       | Notes                                                        |
-| ------ | -------------------------- | ---------- | ------------------------------------------------------------ |
-| `POST` | `/v1/Auth`                 | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`            |
-| `POST` | `/v1/User`                 | Admin¹     | Mode: `Add` \| `Update` \| `Login`                           |
-| `GET`  | `/v1/User/list`            | Admin      | Active users                                                 |
-| `POST` | `/v1/GatePass`             | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto`           |
-| `GET`  | `/v1/GatePass/list`        | Guard      | Guard's own history                                          |
-| `GET`  | `/v1/GatePass/all`         | Office     | Office view (all guards)                                     |
-| `GET`  | `/v1/GatePass/{id}/photos` | Office/own | Photo URLs                                                   |
-| `POST` | `/v1/GatePass/ocr`         | Office     | Google Vision OCR (fills blank fields only)                  |
-| `POST` | `/v1/GatePass/invoice`     | Office     | Manual invoice save                                          |
-| `GET`  | `/gatepass/**`             | Office     | Photos (streams from S3)                                     |
-| `POST` | `/v1/Dump`                 | Uploads²   | `Initiate` \| `Complete` \| `Retry` \| `Cancel` \| `Delete`³ |
-| `GET`  | `/v1/Dump/types`, `/list`  | Uploads²   | File types; upload history                                   |
-| `GET`  | `/v1/Dump/{id}`            | Uploads²   | One upload; also `/rows` and `/file`                         |
-| `GET`  | `/`                        | —          | Swagger UI                                                   |
-| `GET`  | `/health`                  | —          | Liveness                                                     |
+| Method | Path                     | Auth       | Notes                                                        |
+| ------ | ------------------------ | ---------- | ------------------------------------------------------------ |
+| `POST` | `/Auth`                  | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`            |
+| `POST` | `/User`                  | Admin¹     | Mode: `Add` \| `Update` \| `Login`                           |
+| `GET`  | `/User/list`             | Admin      | Active users                                                 |
+| `POST` | `/GatePass`              | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto`           |
+| `GET`  | `/GatePass/list`         | Guard      | Guard's own history                                          |
+| `GET`  | `/GatePass/all`          | Office     | Office view (all guards)                                     |
+| `GET`  | `/GatePass/{id}/photos`  | Office/own | Photo URLs                                                   |
+| `POST` | `/GatePass/ocr`          | Office     | Google Vision OCR (fills blank fields only)                  |
+| `POST` | `/GatePass/invoice`      | Office     | Manual invoice save                                          |
+| `GET`  | `/gatepass/**`           | Office     | Photos (streams from S3)                                     |
+| `POST` | `/Dump`                  | Uploads²   | `Initiate` \| `Complete` \| `Retry` \| `Cancel` \| `Delete`³ |
+| `GET`  | `/Dump/types`, `/list`   | Uploads²   | File types; upload history                                   |
+| `GET`  | `/Dump/{id}`             | Uploads²   | One upload; also `/rows` and `/file`                         |
+| `GET`  | `/Dump/records`          | Uploads²   | Search current records of one or all documents               |
+| `GET`  | `/Label/invoices`        | Labels     | Saved invoice lines between two dates, for printing          |
+| `POST` | `/Label/upload`          | Labels     | `Initiate` \| `Complete` \| `Cancel`; saves an invoice file  |
+| `POST` | `/Report/reconciliation` | Reconc.    | Invoice reconciliation; needs a date range, status or text   |
+| `GET`  | `/`                      | —          | Swagger UI                                                   |
+| `GET`  | `/health`                | —          | Liveness                                                     |
 
 ² Any role with the Data Uploads page.
 
@@ -58,7 +62,7 @@ VITE_API_URL=http://localhost:8000
 
 ## Roles and pages
 
-`MstRole`, `MstPage` and `MapRolePage` hold who can use what. An Admin edits roles under **User Management → Roles & Pages**; `/v1/Role` and `/v1/Me` serve that screen and the sidebar. Only the `SuperAdmin`, `Admin` and `Guard` rules, and which page each API route belongs to, are in code. Super Admin always has every page, and only a Super Admin can give the Super Admin role, change a Super Admin user, or change Admin's pages. Every other role, Admin included, has the pages given to it in Roles & Pages (Admin-only pages count for Admin alone). Anyone editing roles sees and hands out only pages they have themselves.
+`MstRole`, `MstPage` and `MapRolePage` hold who can use what. An Admin edits roles under **User Management → Roles & Pages**; `/Role` and `/Me` serve that screen and the sidebar. Only the `SuperAdmin`, `Admin` and `Guard` rules, and which page each API route belongs to, are in code. Super Admin always has every page, and only a Super Admin can give the Super Admin role, change a Super Admin user, or change Admin's pages. Every other role, Admin included, has the pages given to it in Roles & Pages (Admin-only pages count for Admin alone). Anyone editing roles sees and hands out only pages they have themselves.
 
 These tables and the `SuperAdmin` role already exist in the project database; the repo has no schema or setup scripts. Without them nobody can log in to the office app.
 
@@ -105,7 +109,7 @@ Paste `JWT_SECRET` **without** surrounding quotes on Vercel. Changing `JWT_SECRE
 
 ## Photo storage
 
-Photos are stored in **AWS S3**. The API boots without AWS so `GET /v1/GatePass/all` and auth work with only `DB_CONNECT` + `JWT_SECRET`. Set these when uploading or serving photo bytes:
+Photos are stored in **AWS S3**. The API boots without AWS so `GET /GatePass/all` and auth work with only `DB_CONNECT` + `JWT_SECRET`. Set these when uploading or serving photo bytes:
 
 ```
 AWS_ACCESS_KEY_ID=...

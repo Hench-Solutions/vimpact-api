@@ -9,7 +9,7 @@ beforeEach(() => db.reset());
 const ADMIN = 1;
 let mobile = 0;
 const addUser = (extra) =>
-  call("/v1/User", {
+  call("/User", {
     as: ADMIN,
     body: {
       Mode: "Add",
@@ -54,7 +54,7 @@ describe("user details", () => {
 
   test("an edit is checked too", () =>
     refused(
-      call("/v1/User", {
+      call("/User", {
         as: ADMIN,
         body: {
           Mode: "Update",
@@ -90,7 +90,7 @@ describe("user details", () => {
     ));
 
   test("a login with non-text values is refused, not a crash", async () => {
-    const res = await call("/v1/User", {
+    const res = await call("/User", {
       body: { Mode: "Login", Username: 5, Password: 6 },
     });
     expect(res.status).toBe(401);
@@ -99,7 +99,7 @@ describe("user details", () => {
 
 describe("invoice values", () => {
   const invoice = (fields) =>
-    call("/v1/GatePass/invoice", {
+    call("/GatePass/invoice", {
       as: ADMIN,
       body: { GatePassId: 10, ...fields },
     });
@@ -121,7 +121,7 @@ describe("invoice values", () => {
 });
 
 test("a huge page number gives an empty page, not an error", async () => {
-  const res = await call("/v1/GatePass/all?page=1e300", { as: ADMIN });
+  const res = await call("/GatePass/all?page=1e300", { as: ADMIN });
   expect(res.status).toBe(200);
   expect(res.obj.page).toBe(1_000_000);
 });

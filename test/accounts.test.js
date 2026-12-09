@@ -11,9 +11,9 @@ const ADMIN = 1;
 // Made up on every run, so no password is ever written in the file.
 const FIRST = randomUUID();
 const CHANGED = randomUUID();
-const user = (body) => call("/v1/User", { as: ADMIN, body });
+const user = (body) => call("/User", { as: ADMIN, body });
 const login = (Username, Password) =>
-  call("/v1/User", { body: { Mode: "Login", Username, Password } });
+  call("/User", { body: { Mode: "Login", Username, Password } });
 const DETAILS = { Name: "Omi", Mobile: "9000000060", Role: "OfficeStaff" };
 const add = async (Username = "omi") =>
   (await user({ Mode: "Add", ...DETAILS, Username, Password: FIRST })).obj
@@ -56,7 +56,7 @@ describe("changing a username", () => {
 
 describe("invoice text limits", () => {
   const invoice = (fields) =>
-    call("/v1/GatePass/invoice", {
+    call("/GatePass/invoice", {
       as: ADMIN,
       body: { GatePassId: 10, ...fields },
     });
@@ -88,9 +88,9 @@ describe("invoice text limits", () => {
 
 describe("saving the same role name at once", () => {
   beforeEach(() => setLatency(3));
-  const save = (body) => call("/v1/Role", { as: ADMIN, body });
+  const save = (body) => call("/Role", { as: ADMIN, body });
   const named = async (name) =>
-    (await call("/v1/Role/list", { as: ADMIN })).obj.filter(
+    (await call("/Role/list", { as: ADMIN })).obj.filter(
       (r) => r.name === name,
     );
   const expectOneWinner = (results) => {

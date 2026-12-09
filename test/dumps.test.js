@@ -20,8 +20,8 @@ import { call } from "./fakeDb.js";
 
 beforeEach(() => db.reset());
 
-const post = (body, as = 1) => call("/v1/Dump", { as, body });
-const get = (path, as = 1) => call(`/v1/Dump${path}`, { as });
+const post = (body, as = 1) => call("/Dump", { as, body });
+const get = (path, as = 1) => call(`/Dump${path}`, { as });
 const one = async (id) => (await get(`/${id}`)).obj;
 const count = (table) =>
   db.db.query(`SELECT COUNT(*) AS n FROM ${table}`).get().n;
@@ -887,42 +887,107 @@ describe("history and requests", () => {
   });
 });
 
-describe("Label Printing reads saved invoice uploads", () => {
-  const labels = (path) => call(`/v1/Label${path}`, { as: 3 });
+describe("Label Printing and saved invoices", () => {
+  const labels = (path, as = 3) => call(`/Label${path}`, { as });
+  const labelPost = (body, as = 3) => call("/Label/upload", { as, body });
 
-  test("a role with only the labels page sees invoice lines, without prices", async () => {
+  test("a role with only the labels page finds invoice lines by date, without prices", async () => {
     await upload("grn", grnFile());
     const dump = await upload("invoice", workbook(invoiceGrid()));
-    const list = (await labels("/uploads")).obj;
-    expect(list.map((u) => u.DumpId)).toEqual([dump.dumpId]);
-    const { lines, replaced } = (await labels(`/uploads/${dump.dumpId}`)).obj;
-    expect(replaced).toBe(0);
+    const { lines } = (await labels("/invoices?from=2026-10-01&to=2026-10-01"))
+      .obj;
     expect(lines.map((l) => l.SkuCode).slice(0, 2)).toEqual(["SKU1", "SKU2"]);
-    expect(lines[1].BillNo).toBe("INV/001");
+    expect(lines[1]).toMatchObject({
+      BillNo: "INV/001",
+      PoNumber: "PO-TEST-1",
+    });
     expect(lines[0]).not.toHaveProperty("Price");
+    const none = (await labels("/invoices?from=2026-11-01")).obj.lines;
+    expect(none).toEqual([]);
+    expect((await labels("/invoices")).message).toBe("Choose a date range.");
     expect((await get("/list", 3)).status).toBe(403);
-    expect((await get("/records?type=invoice", 3)).status).toBe(403);
+    expect(dump.status).toBe("completed");
   });
 
-  test("replaced lines are counted, not sent; other uploads are refused", async () => {
-    const grn = await upload("grn", grnFile());
-    const first = await upload("invoice", workbook(invoiceGrid()));
-    await upload("invoice", workbook(invoiceGrid(), "xls"));
-    const old = (await labels(`/uploads/${first.dumpId}`)).obj;
-    expect(old).toEqual({ lines: [], replaced: 3 });
-    for (const id of [grn.dumpId, 999, "abc"])
-      expect((await labels(`/uploads/${id}`)).message).toBe(
-        "Invoice upload not found.",
-      );
+  test("a bill uploaded again is found once, and a deleted upload not at all", async () => {
+    await upload("invoice", workbook(invoiceGrid()));
+    const newer = await upload("invoice", workbook(invoiceGrid(), "xls"));
+    const range = "/invoices?from=2026-10-01&to=2026-10-31";
+    expect((await labels(range)).obj.lines).toHaveLength(3);
+    await post({ Mode: "Delete", DumpId: newer.dumpId });
+    expect((await labels(range)).obj.lines).toHaveLength(3);
+    const first = (await get("/list")).obj.items[0];
+    await post({ Mode: "Delete", DumpId: first.dumpId });
+    expect((await labels(range)).obj.lines).toEqual([]);
   });
 
-  test("a deleted upload is neither offered nor read", async () => {
-    const dump = await upload("invoice", workbook(invoiceGrid()));
-    await post({ Mode: "Delete", DumpId: dump.dumpId });
-    const list = await labels("/uploads");
-    expect([list.status, list.obj]).toEqual([200, []]);
-    expect((await labels(`/uploads/${dump.dumpId}`)).message).toBe(
-      "Invoice upload not found.",
+  test("a labels-only user can save an invoice file, and nothing else", async () => {
+    const bytes = workbook(invoiceGrid());
+    const start = await labelPost({
+      Mode: "Initiate",
+      TypeKey: "bank",
+      FileName: "labels.xlsx",
+      Size: bytes.length,
+    });
+    const id = start.obj.dumpId;
+    expect(stored(id).TypeKey).toBe("invoice");
+    db.dumpFiles.set(stored(id).FilePath, bytes);
+    expect((await labelPost({ Mode: "Complete", DumpId: id })).obj.status).toBe(
+      "processing",
     );
+    expect((await settled(id)).status).toBe("completed");
+    const bank = await begin("bank", bankFile());
+    expect(
+      (await labelPost({ Mode: "Complete", DumpId: bank.id })).message,
+    ).toBe("Upload not found.");
+    expect((await labelPost({ Mode: "Retry", DumpId: id })).status).toBe(400);
+    expect((await labels(`/upload/${id}`)).obj).toEqual({
+      status: "completed",
+      error: null,
+    });
+    expect((await labels(`/upload/${bank.id}`)).message).toBe(
+      "Upload not found.",
+    );
+    expect((await call("/Label/upload", { as: 4, body: {} })).status).toBe(403);
+  });
+
+  test("a file the label screen could read but the server refuses shows as not saved", async () => {
+    const bytes = workbook(invoiceGrid({ total: [] }));
+    const id = (
+      await labelPost({
+        Mode: "Initiate",
+        FileName: "labels.xlsx",
+        Size: bytes.length,
+      })
+    ).obj.dumpId;
+    db.dumpFiles.set(stored(id).FilePath, bytes);
+    await labelPost({ Mode: "Complete", DumpId: id });
+    await settled(id);
+    const { status, error } = (await labels(`/upload/${id}`)).obj;
+    expect(status).toBe("failed");
+    expect(error).toContain("Total");
+  });
+});
+
+describe("saved reconciliation statuses", () => {
+  const saved = () =>
+    db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n;
+  beforeEach(() =>
+    db.db.run(
+      "INSERT INTO TrnInvoiceRecon VALUES ('B', '2026-11-01', 1, 'Fully paid', 1, '{}')",
+    ),
+  );
+
+  test("kept when a file only adds rows, cleared when a later one replaces rows", async () => {
+    await upload("payout", payoutFile(2));
+    expect(saved()).toBe(1);
+    await upload("payout", payoutFile(3)); // C0, C1 again, C2 new
+    expect(saved()).toBe(0);
+  });
+
+  test("an invoice file never clears them", async () => {
+    await upload("invoice", workbook(invoiceGrid()));
+    await upload("invoice", workbook(invoiceGrid(), "xls"));
+    expect(saved()).toBe(1);
   });
 });

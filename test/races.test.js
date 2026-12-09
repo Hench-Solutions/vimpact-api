@@ -15,7 +15,7 @@ beforeEach(() => {
   setLatency(3);
 });
 
-const user = (body, as = ADMIN) => call("/v1/User", { as, body });
+const user = (body, as = ADMIN) => call("/User", { as, body });
 const newUser = (extra) => ({
   Mode: "Add",
   Name: "N",
@@ -114,7 +114,7 @@ describe("the last active Admin", () => {
 test("different role names that shorten to one key can be saved at once", async () => {
   const results = await Promise.all(
     ["Gate Lead", "Gate-Lead", "Gate.Lead"].map((Name) =>
-      call("/v1/Role", {
+      call("/Role", {
         as: ADMIN,
         body: { Mode: "Add", Name, PageKeys: ["dashboard"] },
       }),

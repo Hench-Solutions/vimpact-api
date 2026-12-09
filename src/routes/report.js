@@ -6,11 +6,11 @@ import { PAGES } from "../utils/constants.js";
 import { sendEnvelope } from "../utils/response.js";
 
 const router = Router();
-router.use(requirePage(PAGES.mis));
+router.use(requirePage(PAGES.reconciliation));
 
-router.get("/reconciliation", async (req, res, next) => {
+router.post("/reconciliation", async (req, res, next) => {
   try {
-    return sendEnvelope(res, await reconciliation(req.query));
+    return sendEnvelope(res, await reconciliation(req.body ?? {}));
   } catch (err) {
     return next(err);
   }

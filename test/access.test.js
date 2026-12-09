@@ -18,28 +18,28 @@ const GUARD = [4];
 // No sample role has been given the upload page, so only Admin has it.
 const OFFICE_WITH_UPLOADS = [1];
 const ENDPOINTS = [
-  ["user list", "/v1/User/list", undefined, ADMIN],
-  ["user add", "/v1/User", { Mode: "Add", Role: "Admin" }, ADMIN],
-  ["user update", "/v1/User", { mode: "Update" }, ADMIN],
-  ["user set active", "/v1/User", { Mode: "SetActive" }, ADMIN],
-  ["user unknown mode", "/v1/User", { Mode: "Other" }, ADMIN],
-  ["role pages", "/v1/Role/pages", undefined, ADMIN],
-  ["role list", "/v1/Role/list", undefined, ADMIN],
-  ["role save", "/v1/Role", { Mode: "Other" }, ADMIN],
-  ["my access", "/v1/Me", undefined, [1, 2, 3]],
-  ["all gate passes", "/v1/GatePass/all", undefined, OFFICE],
-  ["ocr", "/v1/GatePass/ocr", { GatePassId: 10 }, OFFICE],
-  ["invoice", "/v1/GatePass/invoice", { GatePassId: 10 }, OFFICE],
+  ["user list", "/User/list", undefined, ADMIN],
+  ["user add", "/User", { Mode: "Add", Role: "Admin" }, ADMIN],
+  ["user update", "/User", { mode: "Update" }, ADMIN],
+  ["user set active", "/User", { Mode: "SetActive" }, ADMIN],
+  ["user unknown mode", "/User", { Mode: "Other" }, ADMIN],
+  ["role pages", "/Role/pages", undefined, ADMIN],
+  ["role list", "/Role/list", undefined, ADMIN],
+  ["role save", "/Role", { Mode: "Other" }, ADMIN],
+  ["my access", "/Me", undefined, [1, 2, 3]],
+  ["all gate passes", "/GatePass/all", undefined, OFFICE],
+  ["ocr", "/GatePass/ocr", { GatePassId: 10 }, OFFICE],
+  ["invoice", "/GatePass/invoice", { GatePassId: 10 }, OFFICE],
   ["photo file", "/gatepass/010101010/1.jpg", undefined, OFFICE],
-  ["pass photos", "/v1/GatePass/10/photos", undefined, [1, 2, 4]],
-  ["upload types", "/v1/Dump/types", undefined, OFFICE_WITH_UPLOADS],
-  ["upload list", "/v1/Dump/list", undefined, OFFICE_WITH_UPLOADS],
-  ["upload detail", "/v1/Dump/1", undefined, OFFICE_WITH_UPLOADS],
-  ["upload rows", "/v1/Dump/1/rows", undefined, OFFICE_WITH_UPLOADS],
-  ["upload file", "/v1/Dump/1/file", undefined, OFFICE_WITH_UPLOADS],
-  ["upload actions", "/v1/Dump", { Mode: "Other" }, OFFICE_WITH_UPLOADS],
-  ["guard history", "/v1/GatePass/list", undefined, GUARD],
-  ["guard actions", "/v1/GatePass", { Mode: "none" }, GUARD],
+  ["pass photos", "/GatePass/10/photos", undefined, [1, 2, 4]],
+  ["upload types", "/Dump/types", undefined, OFFICE_WITH_UPLOADS],
+  ["upload list", "/Dump/list", undefined, OFFICE_WITH_UPLOADS],
+  ["upload detail", "/Dump/1", undefined, OFFICE_WITH_UPLOADS],
+  ["upload rows", "/Dump/1/rows", undefined, OFFICE_WITH_UPLOADS],
+  ["upload file", "/Dump/1/file", undefined, OFFICE_WITH_UPLOADS],
+  ["upload actions", "/Dump", { Mode: "Other" }, OFFICE_WITH_UPLOADS],
+  ["guard history", "/GatePass/list", undefined, GUARD],
+  ["guard actions", "/GatePass", { Mode: "none" }, GUARD],
 ];
 
 describe("every protected endpoint", () => {
@@ -62,30 +62,30 @@ describe("every protected endpoint", () => {
       { token: tokenFor(1, { expiresIn: -5 }) },
       { token: jwt.sign({ sub: "1" }, "some-other-secret") },
     ]) {
-      expect((await call("/v1/User/list", options)).status).toBe(401);
+      expect((await call("/User/list", options)).status).toBe(401);
     }
   });
 });
 
 describe("office login", () => {
   test("returns a token that opens office endpoints", async () => {
-    const login = await call("/v1/User", {
+    const login = await call("/User", {
       body: { Mode: "Login", Username: "admin", Password: "pw" },
     });
     expect(login.status).toBe(200);
     const { token } = login.json.responseObj;
-    expect((await call("/v1/GatePass/all", { token })).status).not.toBe(401);
-    expect((await call("/v1/GatePass/list", { token })).status).toBe(403);
+    expect((await call("/GatePass/all", { token })).status).not.toBe(401);
+    expect((await call("/GatePass/list", { token })).status).toBe(403);
   });
 });
 
 describe("ownership", () => {
   test("a guard cannot view another guard's photos", async () => {
-    expect((await call("/v1/GatePass/11/photos", { as: 4 })).status).toBe(403);
+    expect((await call("/GatePass/11/photos", { as: 4 })).status).toBe(403);
   });
 
   test("a guard cannot delete another guard's photo via own pass", async () => {
-    const res = await call("/v1/GatePass", {
+    const res = await call("/GatePass", {
       as: 4,
       body: { Mode: "DeletePhoto", GatePassId: 10, PhotoId: 101 },
     });
@@ -97,7 +97,7 @@ describe("ownership", () => {
     db.db.run(
       "INSERT INTO TrnGatePassPhoto (PhotoId, GatePassId, FilePath) VALUES (102, 10, '/gatepass/x/102.jpg')",
     );
-    const res = await call("/v1/GatePass", {
+    const res = await call("/GatePass", {
       as: 4,
       body: { Mode: "DeletePhoto", GatePassId: 10, PhotoId: 100 },
     });
@@ -111,7 +111,7 @@ describe("ownership", () => {
     );
 
   const complete = (Photos) =>
-    call("/v1/GatePass", {
+    call("/GatePass", {
       as: 4,
       body: { Mode: "CompleteUpload", GatePassId: 10, Photos },
     });
