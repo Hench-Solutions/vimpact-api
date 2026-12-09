@@ -110,6 +110,66 @@ function summary(list) {
     .map(([status, count]) => ({ status, count }));
 }
 
+/** One row per bill; the report's "BUSY amount" is the sheet's AMT WITH GST column, which holds no GST. */
+const loadInvoices = (where, params) =>
+  rows(
+    `SELECT BillNo, CONVERT(varchar(10), MIN(InvoiceDate), 23) AS InvoiceDate,
+       MIN(Particulars) AS Party, SUM(AmountWithGst) AS Amount
+     FROM dbo.TrnDumpInvoiceRow WHERE ${where.join(" AND ")}
+     GROUP BY BillNo ORDER BY MIN(InvoiceDate), BillNo`,
+    params,
+  );
+
+/** The current IRN, payment and bank rows. */
+async function loadDocuments() {
+  // Deposits are shared between invoices, so every payment and credit is read.
+  // shortcut: all current rows are read; limit by period when a year of files makes it slow.
+  const [irns, payments, bank] = await Promise.all([
+    rows(
+      `SELECT IrnId, IrnStatus, VendorInvoiceId, InvoiceId,
+         CONVERT(varchar(10), IrnCreatedAt, 23) AS IrnDate, InvoiceQuantity,
+         ReceivedQuantity, RejectedQuantity, RejectionReason, InvoiceAmount
+       FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
+    ),
+    rows(
+      `SELECT InvoiceNumber, InvoiceType, InvoiceAmount, ErpId, TdsAmount,
+         PaymentAmount, CONVERT(varchar(10), PaymentDate, 23) AS PaymentDate,
+         UtrNumber, BankCharges, CheckNumber
+       FROM dbo.TrnDumpPayoutRow WHERE ${CURRENT}`,
+    ),
+    rows(
+      `SELECT CONVERT(varchar(10), TxnDate, 23) AS TxnDate, RefNo, Deposit
+       FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0`,
+    ),
+  ]);
+  return { irns, payments, bank };
+}
+
+/** The sums and bank lines behind one invoice's status; never saved. */
+export async function reconciliationWorking(bill) {
+  const billNo = searchText(bill);
+  if (!billNo) return refused("Choose an invoice.");
+  const [invoice] = await loadInvoices([CURRENT, "BillNo = @Bill"], {
+    Bill: billNo,
+  });
+  if (!invoice) return refused("That invoice is not in the uploaded files.");
+  const {
+    rows: [row],
+  } = reconcile({
+    invoices: [invoice],
+    ...(await loadDocuments()),
+    working: true,
+  });
+  return succeeded({
+    bill: row.BillNo,
+    status: row.Status,
+    checks: row.Checks,
+    invoiceAmount: row.FkInvoiceAmount,
+    tds: row.Tds,
+    ...row.Working,
+  });
+}
+
 /**
  * filters: { from, to, search, status }; dates are invoice dates and at least
  * one of the four is required. Sales returns are left out.
@@ -132,14 +192,7 @@ export async function reconciliation(filters = {}) {
     where.push("InvoiceDate <= @To");
     params.To = to;
   }
-  // The report's "BUSY amount" is the sheet's AMT WITH GST column, which holds no GST.
-  const invoices = await rows(
-    `SELECT BillNo, CONVERT(varchar(10), MIN(InvoiceDate), 23) AS InvoiceDate,
-       MIN(Particulars) AS Party, SUM(AmountWithGst) AS Amount
-     FROM dbo.TrnDumpInvoiceRow WHERE ${where.join(" AND ")}
-     GROUP BY BillNo ORDER BY MIN(InvoiceDate), BillNo`,
-    params,
-  );
+  const invoices = await loadInvoices(where, params);
   const dateWhere = where.slice(2).join(" AND ") || "1 = 1";
   const closed = await savedClosed(invoices, params, dateWhere);
   const open = invoices.filter((i) => !closed.has(i.BillNo));
@@ -147,32 +200,8 @@ export async function reconciliation(filters = {}) {
   let asOf;
   let fresh = [];
   if (open.length) {
-    // Deposits are shared between invoices, so every payment and credit is read.
-    // shortcut: all current rows are read; limit by period when a year of files makes it slow.
-    const [irns, payments, bank] = await Promise.all([
-      rows(
-        `SELECT IrnId, IrnStatus, VendorInvoiceId, InvoiceId,
-           CONVERT(varchar(10), IrnCreatedAt, 23) AS IrnDate, InvoiceQuantity,
-           ReceivedQuantity, RejectedQuantity, RejectionReason, InvoiceAmount
-         FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
-      ),
-      rows(
-        `SELECT InvoiceNumber, InvoiceType, InvoiceAmount, ErpId, TdsAmount,
-           PaymentAmount, CONVERT(varchar(10), PaymentDate, 23) AS PaymentDate,
-           UtrNumber, BankCharges, CheckNumber
-         FROM dbo.TrnDumpPayoutRow WHERE ${CURRENT}`,
-      ),
-      rows(
-        `SELECT CONVERT(varchar(10), TxnDate, 23) AS TxnDate, RefNo, Deposit
-         FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0`,
-      ),
-    ]);
-    ({ asOf, rows: fresh } = reconcile({
-      invoices: open,
-      irns,
-      payments,
-      bank,
-    }));
+    const documents = await loadDocuments();
+    ({ asOf, rows: fresh } = reconcile({ invoices: open, ...documents }));
     await saveStatuses(fresh);
   } else {
     const latest = await queryFirst(

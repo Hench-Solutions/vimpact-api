@@ -172,6 +172,44 @@ describe("reconciliation rules", () => {
   });
 });
 
+describe("the working behind a status", () => {
+  test("sums, payment lines and the bank credit each was found as", () => {
+    const [row] = reconcile({
+      invoices: [invoice(1)],
+      irns: [irn(1)],
+      payments: [
+        pay(1, 1079, "HSBCN52026111004016225"),
+        pay(1, 50, "NOTINBANK1234"),
+        pay(1, 0, null, { CheckNumber: "S1" }),
+      ],
+      bank: [credit("HSBCN30604016225", 1074)],
+      working: true,
+    }).rows;
+    const w = row.Working;
+    expect([w.due, w.settled, w.balance]).toEqual([1179, 1129, 50]);
+    expect(row.Status).toBe("Partly paid");
+    expect(w.payments.map((p) => [p.kind, p.bank.result])).toEqual([
+      ["Cash", "Matched"],
+      ["Cash", "Not found in the bank statement"],
+    ]);
+    expect(w.payments[0].bank).toMatchObject({
+      reference: "HSBCN30604016225",
+      credited: 1074,
+      expected: 1074,
+    });
+  });
+
+  test("is only built when asked for", () => {
+    const [row] = reconcile({
+      invoices: [invoice(1)],
+      irns: [],
+      payments: [],
+      bank: [],
+    }).rows;
+    expect(row.Working).toBeUndefined();
+  });
+});
+
 describe("POST /Report/reconciliation", () => {
   beforeEach(() => db.reset());
   const ask = (body, as = 1) =>
@@ -307,5 +345,19 @@ describe("POST /Report/reconciliation", () => {
       db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n,
     ).toBe(0);
     expect(await status()).toBe("Awaiting IRN");
+  });
+
+  test("working: one invoice's sums, for the same page only", async () => {
+    bill(1, 100);
+    paid(1);
+    deposit(1);
+    const ask2 = (body, as = 1) =>
+      call("/Report/reconciliation/working", { as, method: "POST", body });
+    const ok = (await ask2({ bill: "VIJ/1/2026-27" })).obj;
+    expect(ok).toMatchObject({ status: "Fully paid", balance: 0 });
+    expect(ok.payments[0].bank.result).toBe("Matched");
+    expect((await ask2({ bill: "VIJ/9/2026-27" })).status).toBe(422);
+    expect((await ask2({})).status).toBe(422);
+    expect((await ask2({ bill: "VIJ/1/2026-27" }, 2)).status).toBe(403);
   });
 });

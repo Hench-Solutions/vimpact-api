@@ -112,10 +112,18 @@ function matchBank(payments, bank) {
     const line = same.find((l) => gap(l, item.net) <= ROUNDING);
     if (line) {
       used.add(line);
-      found.set(item.utr, { date: line.TxnDate });
+      found.set(item.utr, {
+        date: line.TxnDate,
+        line,
+        expected: item.net,
+      });
     } else if (same.length) {
       used.add(same[0]);
-      found.set(item.utr, { amountDiffers: Number(same[0].Deposit) });
+      found.set(item.utr, {
+        amountDiffers: Number(same[0].Deposit),
+        line: same[0],
+        expected: item.net,
+      });
     }
   }
   const open = utrs.filter((item) => !found.has(item.utr));
@@ -128,7 +136,13 @@ function matchBank(payments, bank) {
     if (fits.length !== 1) continue;
     used.add(fits[0]);
     for (const item of items)
-      found.set(item.utr, { date: fits[0].TxnDate, probable: true });
+      found.set(item.utr, {
+        date: fits[0].TxnDate,
+        probable: true,
+        line: fits[0],
+        expected: total,
+        together: items.length,
+      });
   }
   return found;
 }
@@ -149,6 +163,25 @@ function setOffLines(payments) {
   return lines;
 }
 
+/** How one payment line stands against the bank statement, for the working. */
+function bankView(p, setOff, match) {
+  if (setOff.has(p)) return { result: "Set-off: no money moved" };
+  if (!p.UtrNumber) return { result: "No UTR, so not looked for in the bank" };
+  if (!match) return { result: "Not found in the bank statement" };
+  const { line, expected, together } = match;
+  return {
+    result:
+      match.amountDiffers !== undefined ? "Found, but the amount differs"
+      : match.probable ? "Probable match, by amount only"
+      : "Matched",
+    date: line.TxnDate,
+    reference: line.RefNo,
+    credited: Number(line.Deposit),
+    expected: expected / 100,
+    together: together ?? 1,
+  };
+}
+
 /** "20261001-2900447-VIJ/1125/2026-27" -> "VIJ/1125/2026-27". */
 const billOf = (invoiceNumber) =>
   invoiceNumber.replace(/^\d{8}-\d+-/, "").trim();
@@ -164,8 +197,9 @@ const billKey = (bill) =>
  * Current rows of the four documents in, reconciliation rows out.
  * invoices: one per bill, oldest first. Dates are "YYYY-MM-DD".
  * Returns { asOf, rows }; asOf is the newest IRN date, never today.
+ * working adds each row's Working: the sums and bank lines behind its status.
  */
-export function reconcile({ invoices, irns, payments, bank }) {
+export function reconcile({ invoices, irns, payments, bank, working }) {
   const asOf = irns.reduce(
     (latest, i) => (i.IrnDate > latest ? i.IrnDate : latest),
     "",
@@ -291,6 +325,27 @@ export function reconcile({ invoices, irns, payments, bank }) {
       Balance: paid.length ? balance / 100 : null,
       NetBalance: paid.length ? (balance + debitTotal) / 100 : null,
       Checks: unique(checks).join("; "),
+      ...(working && {
+        Working: {
+          due: due / 100,
+          settled: settled / 100,
+          balance: balance / 100,
+          payments: paid.map((p) => ({
+            invoiceNumber: p.InvoiceNumber,
+            date: p.PaymentDate,
+            utr: p.UtrNumber || null,
+            amount: Number(p.PaymentAmount),
+            charges: charge(p) / 100,
+            received: net(p) / 100,
+            kind: setOff.has(p) ? "Set-off" : "Cash",
+            bank: bankView(p, setOff, found.get(p.UtrNumber)),
+          })),
+          debitNotes: debit.map((n) => ({
+            number: n.InvoiceNumber,
+            amount: Number(n.InvoiceAmount),
+          })),
+        },
+      }),
     };
   });
   return { asOf: asOf || null, rows };
