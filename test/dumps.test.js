@@ -12,6 +12,8 @@ import {
   invoiceGrid,
   PAYOUT_HEADERS,
   payoutRow,
+  PURCHASE_LINES,
+  purchaseGrid,
   serial,
   workbook,
 } from "./dumpFixtures.js";
@@ -571,6 +573,46 @@ describe("the same records uploaded again", () => {
     ]);
   });
 
+  test("a purchase voucher is told apart by its supplier, and sent again replaces only its own lines", async () => {
+    const first = await upload("purchase", workbook(purchaseGrid()));
+    // The same bill number from another supplier is another voucher.
+    const other = await upload(
+      "purchase",
+      workbook(
+        purchaseGrid([
+          [
+            "18-11-2026",
+            "P/1",
+            "TEST SUPPLIER THREE",
+            "RAW",
+            "X",
+            1,
+            "KG",
+            1,
+            1,
+            0,
+          ],
+        ]),
+      ),
+    );
+    expect(other.status).toBe("completed");
+    expect(rowsOf("TrnDumpPurchaseRow").every(([, active]) => active)).toBe(
+      true,
+    );
+    const resent = await upload(
+      "purchase",
+      workbook(purchaseGrid([PURCHASE_LINES[0]])),
+    );
+    expect(resent.status).toBe("completed");
+    expect(rowsOf("TrnDumpPurchaseRow")).toEqual([
+      [first.dumpId, 0, resent.dumpId],
+      [first.dumpId, 0, resent.dumpId],
+      [first.dumpId, 1, null],
+      [other.dumpId, 1, null],
+      [resent.dumpId, 1, null],
+    ]);
+  });
+
   test("bank entries match on all their values, blanks included", async () => {
     const first = await upload("bank", bankFile());
     const next = [
@@ -702,6 +744,7 @@ describe("searching records across uploads", () => {
       ["grn", "IRN - Flipkart", 1],
       ["payout", "VPR - Flipkart", 0],
       ["invoice", "Invoice", 1],
+      ["purchase", "Purchase Voucher", 0],
     ]);
     const invoice = res.documents[3];
     expect(invoice.grouped).toBe(true);
@@ -806,6 +849,7 @@ describe("history and requests", () => {
       ["grn", "IRN - Flipkart", true],
       ["payout", "VPR - Flipkart", true],
       ["invoice", "Invoice", true],
+      ["purchase", "Purchase Voucher", true],
     ]);
     expect(types[1].headings).toEqual(GRN_HEADERS);
     // Invoice is viewed one row per invoice.
@@ -989,5 +1033,55 @@ describe("saved reconciliation statuses", () => {
     await upload("invoice", workbook(invoiceGrid()));
     await upload("invoice", workbook(invoiceGrid(), "xls"));
     expect(saved()).toBe(1);
+  });
+});
+
+describe("gate passes checked against purchase vouchers", () => {
+  const save = (fields, id = 10) =>
+    call("/GatePass/invoice", { as: 1, body: { GatePassId: id, ...fields } });
+  const status = (id = 10) =>
+    db.db
+      .query(
+        "SELECT InvoiceNo, InvoiceVerified FROM TrnGatePass WHERE GatePassId = ?",
+      )
+      .get(id);
+  const list = async (filter) =>
+    (
+      await call(`/GatePass/all?page=1&pending=${filter}`, { as: 1 })
+    ).obj.items.map((i) => [i.gatePassId, i.invoiceStatus]);
+  // PURCHASE_LINES[2]: bill 1820 from TEST SUPPLIER TWO.
+  const seen = { InvoiceNo: " 1820 ", VendorName: "Test Supplier Two (Pune)" };
+
+  test("a saved invoice is verified only when its bill and supplier are in the dump", async () => {
+    expect((await save(seen)).obj).toEqual({ invoiceStatus: "review" });
+    await upload("purchase", workbook(purchaseGrid()));
+    // The pass was saved first: the upload turns it verified.
+    expect(status().InvoiceVerified).toBe(1);
+    expect((await save(seen, 11)).obj).toEqual({ invoiceStatus: "verified" });
+    // Same bill number, another supplier; and a bill that is not there.
+    expect((await save({ ...seen, VendorName: "Someone Else" })).obj).toEqual({
+      invoiceStatus: "review",
+    });
+    // A single letter is inside many names and proves nothing.
+    expect((await save({ ...seen, VendorName: "T" })).obj).toEqual({
+      invoiceStatus: "review",
+    });
+    expect((await save({ ...seen, InvoiceNo: "9999" })).obj).toEqual({
+      invoiceStatus: "review",
+    });
+    expect((await save({ VendorName: "x" })).obj).toEqual({
+      invoiceStatus: "awaiting",
+    });
+  });
+
+  test("the list tells awaiting, review and verified apart, and deleting the upload undoes it", async () => {
+    const dump = await upload("purchase", workbook(purchaseGrid()));
+    await save(seen);
+    await save({ InvoiceNo: "nope", VendorName: "x" }, 11);
+    expect(await list("verified")).toEqual([[10, "verified"]]);
+    expect(await list("review")).toEqual([[11, "review"]]);
+    await post({ Mode: "Delete", DumpId: dump.dumpId });
+    expect(status().InvoiceVerified).toBe(0);
+    expect(await list("review")).toHaveLength(2);
   });
 });

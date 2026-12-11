@@ -11,6 +11,7 @@ import {
 } from "../../utils/listFilters.js";
 import { listed, refused, succeeded } from "../../utils/response.js";
 import { tryGetStorage } from "../storage/index.js";
+import { passInvoiceStatus } from "./verify.js";
 
 function mapListItem(row) {
   return {
@@ -27,15 +28,23 @@ function mapListItem(row) {
     vendorName: row.VendorName,
     amount: row.Amount != null ? Number(row.Amount) : null,
     ocrStatus: row.OcrStatus || "pending",
+    invoiceStatus: passInvoiceStatus(row),
   };
 }
 
 const LIST_COLUMNS = `
         gp.GatePassId, gp.GatePassNo, gp.Status, gp.CreatedAt, gp.EditUsed,
         u.Name AS GuardName,
-        gp.InvoiceNo, gp.InvoiceDate, gp.VendorName, gp.Amount, gp.OcrStatus,
+        gp.InvoiceNo, gp.InvoiceDate, gp.VendorName, gp.Amount, gp.OcrStatus, gp.InvoiceVerified,
         (SELECT COUNT(*) FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1) AS PhotoCount,
         (SELECT TOP 1 FilePath FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1 ORDER BY PhotoId) AS FirstPhotoUrl`;
+
+/** The invoice filter of the office list; "1" is the old "waiting for invoice". */
+const INVOICE_FILTERS = {
+  1: "gp.InvoiceNo IS NULL",
+  review: "gp.InvoiceNo IS NOT NULL AND gp.InvoiceVerified = 0",
+  verified: "gp.InvoiceVerified = 1",
+};
 
 const LIST_FROM = `
      FROM dbo.TrnGatePass gp
@@ -100,7 +109,8 @@ export async function listPassPage(filters = {}) {
     );
     params.Search = likePattern(search);
   }
-  if (filters.pending) where.push("gp.InvoiceNo IS NULL");
+  if (Object.hasOwn(INVOICE_FILTERS, filters.pending))
+    where.push(INVOICE_FILTERS[filters.pending]);
   const condition = `WHERE ${where.join(" AND ")}`;
 
   const [count, result] = await Promise.all([

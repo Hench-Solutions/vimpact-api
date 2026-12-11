@@ -11,6 +11,8 @@ import {
   invoiceGrid,
   PAYOUT_HEADERS,
   payoutRow,
+  PURCHASE_LINES,
+  purchaseGrid,
   serial,
   workbook,
 } from "./dumpFixtures.js";
@@ -22,6 +24,9 @@ const payout = (...rows) =>
   readDump("payout", workbook([PAYOUT_HEADERS, ...rows]));
 const invoice = (options) =>
   readDump("invoice", workbook(invoiceGrid(options)));
+
+const purchase = (...args) =>
+  readDump("purchase", workbook(purchaseGrid(...args)));
 
 /** The rejection's message and details as one string. */
 function rejection(read) {
@@ -206,6 +211,53 @@ describe("vendor payout", () => {
       expect(rejection(() => payout(payoutRow({ [column]: "" })))).toContain(
         `Row 2: ${column}`,
       );
+  });
+});
+
+describe("purchase voucher", () => {
+  test("every line gets its voucher's date, bill and supplier; the date may be text or a day number", () => {
+    const { rows, summary } = purchase();
+    expect(rows).toHaveLength(3);
+    expect(rows[1]).toMatchObject({
+      ExcelRow: 3,
+      VoucherDate: "2026-11-02",
+      BillNo: "P/1",
+      Particulars: "TEST SUPPLIER ONE",
+      ItemGroup: "PACKING",
+      ItemDetails: "TEST CAP",
+      Quantity: 50,
+      Amount: 30,
+      GstAmount: 5.4,
+    });
+    // A bill number typed as a number is kept as text; "dd-mm-yyyy" is day first.
+    expect(rows[2]).toMatchObject({
+      BillNo: "1820",
+      VoucherDate: "2026-11-18",
+    });
+    expect(summary).toMatchObject({
+      periodFrom: "2026-11-02",
+      periodTo: "2026-11-18",
+    });
+  });
+
+  test("a line with no voucher above it is refused", () => {
+    expect(rejection(() => purchase(PURCHASE_LINES.slice(1)))).toMatch(
+      /Row 2: .*no invoice number/,
+    );
+  });
+
+  test("a date that is not a date is refused", () => {
+    const lines = [["31-02-2026", ...PURCHASE_LINES[0].slice(1)]];
+    expect(rejection(() => purchase(lines))).toMatch(/Date is not a date/);
+  });
+
+  test("a Total line is not needed, but if there is one it must add up", () => {
+    const total = ["", "", "", "", "Total", 160, "", "", 670, 120.6];
+    expect(purchase(PURCHASE_LINES, [total]).rows).toHaveLength(3);
+    const wrong = total.map((cell, i) => (i === 8 ? 1 : cell));
+    expect(rejection(() => purchase(PURCHASE_LINES, [wrong]))).toMatch(
+      /Amount.*Total/,
+    );
   });
 });
 

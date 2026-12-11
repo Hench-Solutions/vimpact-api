@@ -1,25 +1,23 @@
-// The BUSY sales voucher export. An invoice's first item line carries its date,
-// PO, docket, transporter, bill number and party; its other lines leave those
-// blank. The Total line closes the list and proves no line is missing.
+// The BUSY voucher exports (sales, purchase). A voucher's first item line carries
+// its date, bill number, party and more; its other lines leave those blank. The
+// Total line closes the list and proves no line is missing.
 import { isBlank } from "./cells.js";
 import { DumpFileError } from "./errors.js";
-
-/** Date to Particulars: the columns an invoice's later lines leave blank. */
-const INVOICE_CELLS = 6;
-const TOTALS = [
-  ["Boxes", 1],
-  ["Quantity", 1000],
-  ["Amount", 100],
-  ["AmountWithGst", 100],
-];
 
 const filled = (row) => row.some((cell) => !isBlank(cell));
 
 /**
  * Which rows are item lines, each filled in with its invoice's cells, and the
- * Total line. Writes the filled-in lines back into `grid`.
+ * Total line (null where the type does not need one and the file has none).
+ * Writes the filled-in lines back into `grid`.
+ * `cells`: how many leading columns a voucher's later lines leave blank.
  */
-export function readInvoices(grid, headingRow, columns) {
+export function readInvoices(
+  grid,
+  headingRow,
+  columns,
+  { cells, totalRequired },
+) {
   const at = (name) => columns.findIndex((c) => c.name === name);
   const end = grid.findIndex(
     (row, i) =>
@@ -27,11 +25,12 @@ export function readInvoices(grid, headingRow, columns) {
       isBlank(row[at("BillNo")]) &&
       /^(grand\s*)?total$/i.test(String(row[at("ItemDetails")] ?? "").trim()),
   );
-  if (end === -1)
+  if (end === -1 && totalRequired)
     throw new DumpFileError(
       "The Total line at the end is missing. Upload the complete export from BUSY.",
     );
-  const late = grid.findIndex((row, i) => i > end && filled(row));
+  const stop = end === -1 ? grid.length : end;
+  const late = grid.findIndex((row, i) => i > stop && filled(row));
   if (late !== -1)
     throw new DumpFileError(
       `Row ${late + 1}: there is a value below the Total line.`,
@@ -39,27 +38,28 @@ export function readInvoices(grid, headingRow, columns) {
 
   const rowIndexes = [];
   let invoice = null;
-  for (let r = headingRow + 1; r < end; r++) {
+  for (let r = headingRow + 1; r < stop; r++) {
     const row = grid[r];
     if (!filled(row)) continue;
     if (isBlank(row[at("BillNo")]) && !invoice)
       throw new DumpFileError(
         `Row ${r + 1}: this item line has no invoice number above it.`,
       );
-    if (!isBlank(row[at("BillNo")])) invoice = row.slice(0, INVOICE_CELLS);
+    if (!isBlank(row[at("BillNo")])) invoice = row.slice(0, cells);
     // A cell BUSY repeats on a later line is used from there on.
-    invoice = Array.from({ length: INVOICE_CELLS }, (_, i) =>
+    invoice = Array.from({ length: cells }, (_, i) =>
       isBlank(row[i]) ? (invoice[i] ?? "") : row[i],
     );
-    grid[r] = [...invoice, ...row.slice(INVOICE_CELLS)];
+    grid[r] = [...invoice, ...row.slice(cells)];
     rowIndexes.push(r);
   }
-  return { rowIndexes, total: grid[end] };
+  return { rowIndexes, total: end === -1 ? null : grid[end] };
 }
 
 /** Each column the Total line sums must match the lines. */
-export function checkInvoiceTotals(rows, { total }, columns) {
-  for (const [name, scale] of TOTALS) {
+export function checkInvoiceTotals(rows, { total }, columns, totals) {
+  if (!total) return;
+  for (const [name, scale] of totals) {
     const index = columns.findIndex((c) => c.name === name);
     if (typeof total[index] !== "number") continue; // BUSY left it blank
     const sum = rows.reduce(

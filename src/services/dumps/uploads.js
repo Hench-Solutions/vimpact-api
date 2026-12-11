@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { bulkInsert, execute, queryFirst } from "../../db/index.js";
 import { MSG_DELETED, MSG_SAVED } from "../../utils/constants.js";
 import { refused, succeeded } from "../../utils/response.js";
+import { recheckPasses } from "../gatePass/verify.js";
 import { forgetSavedStatuses } from "../reconciliation/report.js";
 import { getStorage } from "../storage/index.js";
 import {
@@ -241,9 +242,13 @@ const alreadyUploaded = (id) =>
     `This exact file was already uploaded${id ? ` (upload #${id})` : ""}.`,
   );
 
-/** Whether rows of earlier uploads were replaced by this one. Not for invoices, which show their own changes. */
+/** The bank, IRN and payment files, which a saved reconciliation status rests on. */
+const feedsReconciliation = (type) =>
+  ["bank", "grn", "payout"].some((key) => type === readyType(key));
+
+/** Whether this upload replaced rows of earlier ones that the reconciliation uses. */
 async function replacedRows(type, id) {
-  if (type === readyType("invoice")) return false;
+  if (!feedsReconciliation(type)) return false;
   const row = await queryFirst(
     `SELECT COUNT(*) AS Replaced FROM dbo.${type.table} WHERE ReplacedBy = @DumpId`,
     { DumpId: id },
@@ -281,9 +286,10 @@ async function processDump(dump, attempt) {
     if (!saved) {
       if (await findDump(dump.DumpId)) await fail(dump, attempt, SAVE_BROKE);
       else await clearRows(type, dump.DumpId); // deleted while saving
-    } else if (await replacedRows(type, dump.DumpId)) {
+    } else {
       // A corrected file: invoices worked out from the old rows are stale.
-      await forgetSavedStatuses();
+      if (await replacedRows(type, dump.DumpId)) await forgetSavedStatuses();
+      if (type === readyType("purchase")) await recheckPasses();
     }
   } catch (err) {
     await fail(dump, attempt, await explain(dump, hash, err));
@@ -371,6 +377,7 @@ export async function deleteDump(userId, value) {
   if (!changed?.Changed) return refused(NOT_FOUND);
   // Saved rows stay with their hidden upload; half-saved ones are not kept.
   if (dump.Status !== "completed") await clearRows(type, dump.DumpId);
-  else if (type !== readyType("invoice")) await forgetSavedStatuses();
+  else if (feedsReconciliation(type)) await forgetSavedStatuses();
+  else if (type === readyType("purchase")) await recheckPasses();
   return succeeded(null, MSG_DELETED);
 }

@@ -65,7 +65,7 @@ export function reset() {
     "CREATE TABLE MapRolePage (RoleKey TEXT COLLATE NOCASE, PageKey TEXT, PRIMARY KEY (RoleKey, PageKey))",
   );
   db.run(
-    "CREATE TABLE TrnGatePass (GatePassId INTEGER PRIMARY KEY, GatePassNo TEXT, GuardId INTEGER, EditUsed INTEGER, IsActive INTEGER DEFAULT 1, Status TEXT, CreatedAt TEXT, InvoiceNo TEXT, InvoiceDate TEXT, VendorName TEXT, Amount REAL, OcrStatus TEXT, OcrRawText TEXT)",
+    "CREATE TABLE TrnGatePass (GatePassId INTEGER PRIMARY KEY, GatePassNo TEXT, GuardId INTEGER, EditUsed INTEGER, IsActive INTEGER DEFAULT 1, Status TEXT, CreatedAt TEXT, InvoiceNo TEXT, InvoiceDate TEXT, VendorName TEXT, Amount REAL, OcrStatus TEXT, OcrRawText TEXT, InvoiceVerified INTEGER NOT NULL DEFAULT 0)",
   );
   db.run(
     "CREATE TABLE TrnGatePassPhoto (PhotoId INTEGER PRIMARY KEY, GatePassId INTEGER, FilePath TEXT, TakenAt TEXT, IsActive INTEGER DEFAULT 1)",

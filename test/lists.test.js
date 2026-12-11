@@ -164,6 +164,8 @@ describe("dashboard", () => {
       "PASS004",
     ]);
     expect(obj.users).toMatchObject({ active: 6, guards: 2 });
+    // The 5 passes with an invoice number are not verified yet.
+    expect(obj.gatePasses).toMatchObject({ pendingReview: 5, verified: 0 });
   });
 
   test("its days follow the viewer's time zone too", async () => {
@@ -186,6 +188,24 @@ describe("dashboard", () => {
     );
     expect((await dashboard(2)).obj).toEqual({});
   });
+
+  test.each([
+    ["gatepass.entries", "gatePasses"],
+    ["users.list", "users"],
+  ])(
+    "%s decides alone whether the %s section is sent",
+    async (page, section) => {
+      const all = ["gatePasses", "users"];
+      expect(Object.keys((await dashboard(1)).obj).sort()).toEqual(all.sort());
+      db.db.run(
+        "DELETE FROM MapRolePage WHERE RoleKey = 'Admin' AND PageKey = ?",
+        [page],
+      );
+      expect(Object.keys((await dashboard(1)).obj)).toEqual(
+        all.filter((name) => name !== section),
+      );
+    },
+  );
 
   test("needs the Dashboard page", async () => {
     expect((await dashboard(3)).status).toBe(403);

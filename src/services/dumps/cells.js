@@ -29,9 +29,11 @@ function fromSerial(serial) {
   return date.toISOString().slice(0, 19).replace("T", " ");
 }
 
-/** "dd/mm/yy" or "dd/mm/yyyy", day first, as "YYYY-MM-DD", or null. */
+/** "dd/mm/yy", "dd-mm-yyyy" and so on, day first, as "YYYY-MM-DD", or null. */
 export function fromDayFirst(raw) {
-  const match = /^(\d{2})\/(\d{2})\/(\d{2}|\d{4})$/.exec(String(raw).trim());
+  const match = /^(\d{2})[/-](\d{2})[/-](\d{2}|\d{4})$/.exec(
+    String(raw).trim(),
+  );
   if (!match) return null;
   const [, day, month, year] = match;
   const iso = `${year.length === 2 ? `20${year}` : year}-${month}-${day}`;
@@ -80,7 +82,8 @@ const READERS = {
       : bad("is not a whole number");
   },
   date(raw) {
-    const text = typeof raw === "number" ? fromSerial(raw) : null;
+    // BUSY exports hold a real date, or text that Excel did not turn into one.
+    const text = typeof raw === "number" ? fromSerial(raw) : fromDayFirst(raw);
     return text ? ok(text.slice(0, 10)) : bad("is not a date");
   },
   datetime(raw) {

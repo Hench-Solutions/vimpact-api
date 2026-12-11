@@ -239,7 +239,9 @@ export function readDump(typeKey, bytes, { maxRows = MAX_ROWS } = {}) {
 
   const statement = typeKey === "bank" ? readStatement(grid, headingRow) : null;
   const invoices =
-    typeKey === "invoice" ? readInvoices(grid, headingRow, type.columns) : null;
+    type.vouchers ?
+      readInvoices(grid, headingRow, type.columns, type.vouchers)
+    : null;
   const indexes =
     (statement ?? invoices)?.rowIndexes ??
     grid.map((_, i) => i).filter((i) => i > headingRow && filled(grid[i]));
@@ -249,7 +251,8 @@ export function readDump(typeKey, bytes, { maxRows = MAX_ROWS } = {}) {
   refuseUnheaded(grid, indexes, type.columns);
 
   const rows = convert(grid, indexes, type.columns);
-  if (invoices) checkInvoiceTotals(rows, invoices, type.columns);
+  if (invoices)
+    checkInvoiceTotals(rows, invoices, type.columns, type.vouchers.totals);
   return {
     rows,
     summary:

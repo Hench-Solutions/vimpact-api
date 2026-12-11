@@ -5,6 +5,7 @@ import { refused, succeeded } from "../../utils/response.js";
 import { parseInvoiceFields } from "../invoiceParser.js";
 import { extractText } from "../ocrService.js";
 import { getStorage } from "../storage/index.js";
+import { passInvoiceStatus, verifyPass } from "./verify.js";
 
 async function saveInvoiceRow(
   gatePassId,
@@ -149,7 +150,15 @@ export async function saveInvoice(
     "manual",
     null,
   );
-  return rows > 0 ?
-      succeeded(null, MSG_SAVED)
-    : refused("Gate pass not found.");
+  if (rows === 0) return refused("Gate pass not found.");
+  const verified = await verifyPass(gatePassId, invoiceNo ?? null, vendorName);
+  return succeeded(
+    {
+      invoiceStatus: passInvoiceStatus({
+        InvoiceNo: invoiceNo ?? null,
+        InvoiceVerified: verified,
+      }),
+    },
+    MSG_SAVED,
+  );
 }

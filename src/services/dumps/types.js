@@ -109,6 +109,20 @@ const INVOICE_COLUMNS = [
   ["AMT WITH GST", "AmountWithGst", "money"],
 ];
 
+// BUSY's purchase voucher list: what the company bought, from whom, line by line.
+const PURCHASE_COLUMNS = [
+  ["Date", "VoucherDate", "date!"],
+  ["Vch/Bill No", "BillNo", "text!"],
+  ["Particulars", "Particulars", "text!"],
+  ["ITEM GROUP", "ItemGroup", "text"],
+  ["Item Details", "ItemDetails", "long!"],
+  ["Qty.", "Quantity", "decimal"],
+  ["Unit", "Unit", "text"],
+  ["Price", "Price", "decimal"],
+  ["Amount", "Amount", "money"],
+  ["GST AMT", "GstAmount", "money"],
+];
+
 const toColumns = (list) =>
   list.map(([heading, name, kind]) => ({
     heading,
@@ -163,6 +177,17 @@ export const DUMP_TYPES = {
     periodColumn: "InvoiceDate",
     // An invoice sent again replaces all of its earlier item lines.
     key: ["BillNo"],
+    // The cells a voucher's later lines leave blank, and the Total line's sums.
+    vouchers: {
+      cells: 6,
+      totalRequired: true,
+      totals: [
+        ["Boxes", 1],
+        ["Quantity", 1000],
+        ["Amount", 100],
+        ["AmountWithGst", 100],
+      ],
+    },
     // Viewed one row per invoice; its item lines open on request.
     group: {
       key: "BillNo",
@@ -174,6 +199,25 @@ export const DUMP_TYPES = {
         "Transporter",
       ],
       sums: ["Boxes", "Quantity", "Amount", "AmountWithGst"],
+    },
+  },
+  purchase: {
+    label: "Purchase Voucher",
+    table: "TrnDumpPurchaseRow",
+    columns: toColumns(PURCHASE_COLUMNS),
+    search: ["BillNo", "Particulars", "ItemDetails", "ItemGroup"],
+    periodColumn: "VoucherDate",
+    // Suppliers number their bills alone, so the bill needs its supplier. A
+    // voucher sent again replaces all of its earlier lines.
+    key: ["Particulars", "BillNo"],
+    vouchers: {
+      cells: 3,
+      totalRequired: false,
+      totals: [
+        ["Quantity", 1000],
+        ["Amount", 100],
+        ["GstAmount", 100],
+      ],
     },
   },
 };

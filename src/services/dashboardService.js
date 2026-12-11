@@ -18,7 +18,9 @@ async function gatePassSummary(offset) {
     queryFirst(
       `SELECT CONVERT(varchar(10), DATEADD(minute, @Tz, GETDATE()), 23) AS Today,
          COUNT(*) AS Total,
-         SUM(CASE WHEN InvoiceNo IS NULL THEN 1 ELSE 0 END) AS AwaitingInvoice
+         SUM(CASE WHEN InvoiceNo IS NULL THEN 1 ELSE 0 END) AS AwaitingInvoice,
+         SUM(CASE WHEN InvoiceNo IS NOT NULL AND InvoiceVerified = 0 THEN 1 ELSE 0 END) AS PendingReview,
+         SUM(CASE WHEN InvoiceVerified = 1 THEN 1 ELSE 0 END) AS Verified
        FROM dbo.TrnGatePass WHERE IsActive = 1`,
       { Tz: offset },
     ),
@@ -47,6 +49,8 @@ async function gatePassSummary(offset) {
     last7Days: daily.reduce((sum, d) => sum + d.count, 0),
     total: Number(totals.Total || 0),
     awaitingInvoice: Number(totals.AwaitingInvoice || 0),
+    pendingReview: Number(totals.PendingReview || 0),
+    verified: Number(totals.Verified || 0),
     daily,
     recent: recent.items,
   };
@@ -65,9 +69,13 @@ async function userSummary() {
 /** Each section is included only if the role has the page behind it. */
 export async function getDashboard(access, tz) {
   const has = (key) => access.pages.some((page) => page.key === key);
+  // Each section is its own trip to the database, so they run together.
+  const [gatePasses, users] = await Promise.all([
+    has(PAGES.gatePassEntries) ? gatePassSummary(viewerOffset(tz)) : null,
+    has(PAGES.users) ? userSummary() : null,
+  ]);
   const responseObj = {};
-  if (has(PAGES.gatePassEntries))
-    responseObj.gatePasses = await gatePassSummary(viewerOffset(tz));
-  if (has(PAGES.users)) responseObj.users = await userSummary();
+  if (gatePasses) responseObj.gatePasses = gatePasses;
+  if (users) responseObj.users = users;
   return succeeded(responseObj);
 }

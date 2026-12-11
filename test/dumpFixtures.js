@@ -281,6 +281,55 @@ const totalLine = (lines) => {
   ];
 };
 
+export const PURCHASE_HEADERS = [
+  "Date",
+  "Vch/Bill No",
+  "Particulars",
+  "ITEM GROUP",
+  "Item Details",
+  "Qty.",
+  "Unit",
+  "Price",
+  "Amount",
+  "GST AMT",
+];
+
+/** As the purchase export has them: a bill's later lines are blank, a day may be text. */
+export const PURCHASE_LINES = [
+  [
+    serial(2026, 11, 2),
+    "P/1",
+    "TEST SUPPLIER ONE",
+    "PACKING",
+    "TEST LABEL",
+    100,
+    "PCS",
+    1.4,
+    140,
+    25.2,
+  ],
+  [" ", " ", " ", "PACKING", "TEST CAP", 50, "PCS", 0.6, 30, 5.4],
+  [
+    "18-11-2026",
+    1820,
+    "TEST SUPPLIER TWO",
+    "RAW",
+    "TEST SODA",
+    10,
+    "KG",
+    50,
+    500,
+    90,
+  ],
+];
+
+/** Laid out like BUSY's "List of Purchase Vouchers": headings, then lines. */
+export const purchaseGrid = (lines = PURCHASE_LINES, after = []) => [
+  PURCHASE_HEADERS,
+  ...lines,
+  ...after,
+];
+
 /** Laid out like BUSY's "List of Sales Vouchers": title lines, headings, items, Total. */
 export function invoiceGrid({
   lines = INVOICE_LINES,
