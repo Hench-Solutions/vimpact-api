@@ -1,10 +1,13 @@
 // A gate pass is verified when its invoice number and vendor are in the Purchase
 // Voucher dump: the same bill number from the same supplier.
 import { execute, query } from "../../db/index.js";
+import { searchText } from "../../utils/listFilters.js";
+import { refused, succeeded } from "../../utils/response.js";
 
 const CURRENT =
   "IsActive = 1 AND DumpId IN (SELECT DumpId FROM dbo.TrnDump WHERE IsActive = 1 AND Status = 'completed')";
 const CHUNK = 500;
+const SEARCH_LIMIT = 20;
 
 /** "0705 / 26-27" and "0705/26-27" are the same bill. */
 const billKey = (value) =>
@@ -92,6 +95,60 @@ export async function recheckPasses() {
   } catch (err) {
     console.error("Gate passes not checked again:", err.message);
   }
+}
+
+/** How well a voucher's bill number fits what was typed; 0 is not at all. */
+function billScore(billNo, key) {
+  const bill = billKey(billNo);
+  if (!key || !bill) return 0;
+  if (bill === key) return 4;
+  // A short number is part of too many others to mean anything.
+  const part = Math.min(bill.length, key.length) >= 3;
+  return part && (bill.includes(key) || key.includes(bill)) ? 2 : 0;
+}
+
+/**
+ * Purchase vouchers that could be a pass's invoice, best first, one per bill and
+ * supplier. Either the number or at least half the party name's words must fit.
+ */
+export async function searchPurchases(invoiceNo, vendorName) {
+  const key = billKey(searchText(invoiceNo));
+  const words = nameKey(searchText(vendorName))
+    .split(" ")
+    .filter((word) => word.length >= 3);
+  if (!key && !words.length)
+    return refused("Enter an invoice number or party name to search.");
+
+  // shortcut: every voucher is read; filter in SQL when a year of files makes it slow.
+  const { recordset } = await query(
+    `SELECT BillNo, Particulars, CONVERT(varchar(10), MIN(VoucherDate), 23) AS VoucherDate,
+       SUM(Amount) AS Amount, SUM(GstAmount) AS GstAmount, COUNT(*) AS ItemCount
+     FROM dbo.TrnDumpPurchaseRow WHERE ${CURRENT}
+     GROUP BY BillNo, Particulars`,
+  );
+  const items = (recordset || [])
+    .map((row) => {
+      const name = nameKey(row.Particulars);
+      const share =
+        words.filter((word) => name.includes(word)).length /
+        (words.length || 1);
+      const bill = billScore(row.BillNo, key);
+      return { row, score: bill || share >= 0.5 ? bill + share * 1.5 : 0 };
+    })
+    .filter((match) => match.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, SEARCH_LIMIT)
+    .map(({ row }) => ({
+      billNo: row.BillNo,
+      supplier: row.Particulars,
+      date: row.VoucherDate,
+      total:
+        Math.round(
+          (Number(row.Amount || 0) + Number(row.GstAmount || 0)) * 100,
+        ) / 100,
+      itemCount: Number(row.ItemCount),
+    }));
+  return succeeded({ items });
 }
 
 export const passInvoiceStatus = ({ InvoiceNo, InvoiceVerified }) =>

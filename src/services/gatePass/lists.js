@@ -44,6 +44,7 @@ const INVOICE_FILTERS = {
   1: "gp.InvoiceNo IS NULL",
   review: "gp.InvoiceNo IS NOT NULL AND gp.InvoiceVerified = 0",
   verified: "gp.InvoiceVerified = 1",
+  untagged: "gp.InvoiceVerified = 0",
 };
 
 const LIST_FROM = `

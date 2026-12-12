@@ -43,6 +43,7 @@ VITE_API_URL=http://localhost:8000
 | `GET`  | `/GatePass/{id}/photos`          | Office/own | Photo URLs                                                           |
 | `POST` | `/GatePass/ocr`                  | Office     | Google Vision OCR (fills blank fields only)                          |
 | `POST` | `/GatePass/invoice`              | Office     | Manual invoice save                                                  |
+| `POST` | `/GatePass/purchases`            | Office     | Purchase vouchers matching an invoice number or party name           |
 | `GET`  | `/gatepass/**`                   | Office     | Photos (streams from S3)                                             |
 | `POST` | `/Dump`                          | Uploads²   | `Initiate` \| `Complete` \| `Retry` \| `Cancel` \| `Delete`³         |
 | `GET`  | `/Dump/types`, `/list`           | Uploads²   | File types; upload history                                           |

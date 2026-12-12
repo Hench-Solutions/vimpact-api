@@ -19,6 +19,7 @@ import {
   listPage,
   runOcr,
   saveInvoice,
+  searchPurchases,
   submitGatePass,
 } from "../services/gatePassService.js";
 import { GUARD_ROLE, PAGES } from "../utils/constants.js";
@@ -152,6 +153,17 @@ router.post("/ocr", entriesPage, async (req, res, next) => {
   try {
     const gatePassId = num(req.body?.GatePassId ?? req.body?.gatePassId);
     return sendEnvelope(res, await runOcr(gatePassId));
+  } catch (err) {
+    return next(err);
+  }
+});
+
+router.post("/purchases", entriesPage, async (req, res, next) => {
+  try {
+    return sendEnvelope(
+      res,
+      await searchPurchases(req.body?.InvoiceNo, req.body?.VendorName),
+    );
   } catch (err) {
     return next(err);
   }

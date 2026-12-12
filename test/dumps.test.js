@@ -1084,4 +1084,25 @@ describe("gate passes checked against purchase vouchers", () => {
     expect(status().InvoiceVerified).toBe(0);
     expect(await list("review")).toHaveLength(2);
   });
+
+  test("search offers the vouchers that fit a number or a party name, best first", async () => {
+    await upload("purchase", workbook(purchaseGrid()));
+    const find = (fields, as = 1) =>
+      call("/GatePass/purchases", { as, method: "POST", body: fields });
+    const both = (await find({ InvoiceNo: "1820", VendorName: "supplier" })).obj
+      .items;
+    expect(both.map((v) => [v.billNo, v.supplier])).toEqual([
+      ["1820", "TEST SUPPLIER TWO"],
+      ["P/1", "TEST SUPPLIER ONE"],
+    ]);
+    expect(both[1]).toMatchObject({
+      date: "2026-11-02",
+      total: 200.6,
+      itemCount: 2,
+    });
+    expect((await find({ InvoiceNo: "9999" })).obj.items).toEqual([]);
+    expect((await find({})).status).toBe(422);
+    // A guard's role has no office pages.
+    expect((await find({ InvoiceNo: "1820" }, 4)).status).toBe(403);
+  });
 });
