@@ -3,11 +3,10 @@
 import { execute, query } from "../../db/index.js";
 import { MSG_SAVED } from "../../utils/constants.js";
 import { refused, succeeded } from "../../utils/response.js";
-import { DEFAULT_DAYS, IRN_DAYS } from "./build.js";
+import { DEFAULT_DAYS } from "./build.js";
 
-/** Past IRN_DAYS an invoice is "IRN missing", so a pending limit must be below it. */
 const LIMITS = [
-  ["irnDays", "IRN days", IRN_DAYS - 1],
+  ["irnDays", "IRN days", 365],
   ["paymentDays", "Payment days", 365],
 ];
 

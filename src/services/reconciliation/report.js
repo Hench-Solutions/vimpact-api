@@ -3,7 +3,7 @@
 import { execute, query, queryFirst } from "../../db/index.js";
 import { realDay, searchText } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
-import { COLUMNS, GROUPS, reconcile } from "./build.js";
+import { COLUMNS, GROUPS, reconcile, todayInIndia } from "./build.js";
 import { waitDays } from "./settings.js";
 
 /** Rows of uploads that count; a later upload's rows replace older ones. */
@@ -240,6 +240,7 @@ export async function reconciliation(filters = {}) {
   return succeeded({
     columns: COLUMNS,
     groups: GROUPS,
+    today: todayInIndia(),
     asOf,
     counts: summary(found),
     rows: found.filter((row) => !status || row.Status === status),

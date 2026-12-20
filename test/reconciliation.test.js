@@ -1,4 +1,12 @@
-import { beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
 
 import { reconcile } from "../src/services/reconciliation/build.js";
 import * as db from "./fakeDb.js";
@@ -42,7 +50,14 @@ const credit = (RefNo, Deposit, TxnDate = "2026-11-10") => ({
   Deposit,
 });
 const run = (data) =>
-  reconcile({ invoices: [], irns: [], payments: [], bank: [], ...data }).rows;
+  reconcile({
+    invoices: [],
+    irns: [],
+    payments: [],
+    bank: [],
+    today: "2026-11-20",
+    ...data,
+  }).rows;
 
 describe("reconciliation rules", () => {
   test("fully paid follows the bank's rewritten references and debit notes", () => {
@@ -145,7 +160,7 @@ describe("reconciliation rules", () => {
   });
 
   test("a wait turns into pending or due after 7 days", () => {
-    // As of 2026-11-20, the newest IRN date (invoice 9's).
+    // Today is 2026-11-20. Past 12 days it is still only "IRN Pending".
     const rows = run({
       invoices: [
         invoice(1, { InvoiceDate: "2026-11-13" }),
@@ -165,7 +180,7 @@ describe("reconciliation rules", () => {
       "Awaiting IRN",
       "IRN Pending",
       "IRN Pending",
-      "IRN missing (> 12 days)",
+      "IRN Pending",
       "Awaiting payment",
       "Payment Due",
     ]);
@@ -181,6 +196,15 @@ describe("reconciliation rules", () => {
       "IRN Pending",
       "Awaiting payment",
     ]);
+  });
+
+  test("ages are counted to today, not to the newest IRN date", () => {
+    const rows = run({
+      invoices: [invoice(1, { InvoiceDate: "2026-11-18" }), invoice(2)],
+      irns: [irn(2, { IrnDate: "2026-11-24" })],
+      today: "2026-12-20",
+    });
+    expect(rows.map((r) => r.Status)).toEqual(["IRN Pending", "Payment Due"]);
   });
 
   test("unpaid invoices take their status from the IRN and its age", () => {
@@ -201,11 +225,13 @@ describe("reconciliation rules", () => {
     });
     expect(rows.map((r) => r.Status)).toEqual([
       "Awaiting payment",
-      "IRN Pending Reconciliation",
+      "Awaiting payment",
       "Awaiting payment",
       "Awaiting IRN",
-      "IRN missing (> 12 days)",
+      "IRN Pending",
     ]);
+    // A receipt still under way waits for payment too; Checks says where it is.
+    expect(rows[1].Checks).toContain("IRN report says Pending Reconciliation");
     expect(rows[2].IrnId).toBe("IRN3");
     expect(rows[2].Checks).toContain("IRN report has it as VIJ/3/2025-27");
   });
@@ -250,6 +276,9 @@ describe("the working behind a status", () => {
 });
 
 describe("POST /Report/reconciliation", () => {
+  // Statuses age against today, so the day is fixed.
+  beforeAll(() => setSystemTime(new Date("2026-11-05T06:00:00Z")));
+  afterAll(() => setSystemTime());
   beforeEach(() => db.reset());
   const ask = (body, as = 1) =>
     call("/Report/reconciliation", { as, method: "POST", body });
@@ -408,7 +437,7 @@ describe("POST /Report/reconciliation", () => {
       });
     expect((await settings()).obj).toEqual({ irnDays: 7, paymentDays: 7 });
     for (const bad of [
-      { irnDays: 12, paymentDays: 7 },
+      { irnDays: 366, paymentDays: 7 },
       { irnDays: 0, paymentDays: 7 },
       { irnDays: 5, paymentDays: 2.5 },
       { irnDays: "5", paymentDays: 7 },

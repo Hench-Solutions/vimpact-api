@@ -7,11 +7,21 @@ import { cents } from "../dumps/cells.js";
 const BANK_DAYS = 2;
 /** A credit matched without a reference may differ by this share. */
 const PROBABLE_SHARE = 0.01;
-/** Flipkart takes this many days to raise an IRN, and to pay, before it is missing. */
-export const IRN_DAYS = 12;
 /** A wait older than this is pending (IRN) or due (payment); the office can change both. */
 export const DEFAULT_DAYS = { irnDays: 7, paymentDays: 7 };
+/** Flipkart pays within this many days of the invoice, or the payment is missing. */
 const PAYMENT_DAYS = 10;
+/** IRN receipts the client counts as received: what is left is the payment. */
+const RECEIVED = [
+  "Completed",
+  "Pending Reconciliation",
+  "Receiving In Progress",
+];
+/** The office's day; statuses age against it, however old the files are. */
+export const todayInIndia = () =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(
+    new Date(),
+  );
 /** One rupee of rounding, and the gap between invoice amounts worth a look, in cents. */
 const ROUNDING = 100;
 const AMOUNT_GAP = 1000;
@@ -198,7 +208,7 @@ const billKey = (bill) =>
 /**
  * Current rows of the four documents in, reconciliation rows out.
  * invoices: one per bill, oldest first. Dates are "YYYY-MM-DD".
- * Returns { asOf, rows }; asOf is the newest IRN date, never today.
+ * Returns { asOf, rows }; asOf is the newest IRN date. Ages are counted to today.
  * working adds each row's Working: the sums and bank lines behind its status.
  */
 export function reconcile({
@@ -208,6 +218,7 @@ export function reconcile({
   bank,
   working,
   days: limits = DEFAULT_DAYS,
+  today = todayInIndia(),
 }) {
   const asOf = irns.reduce(
     (latest, i) => (i.IrnDate > latest ? i.IrnDate : latest),
@@ -285,22 +296,26 @@ export function reconcile({
     if (
       !paid.length &&
       irn?.IrnStatus === "Completed" &&
-      asOf &&
-      days(date, asOf) > PAYMENT_DAYS
+      days(date, today) > PAYMENT_DAYS
     )
       checks.push("Payment missing");
+    const irnStatus = real(irn?.IrnStatus ?? null);
+    if (
+      !paid.length &&
+      RECEIVED.includes(irnStatus) &&
+      irnStatus !== "Completed"
+    )
+      checks.push(`IRN report says ${irnStatus}`);
     const status =
       paid.length ?
         balance <= ROUNDING ?
           "Fully paid"
         : "Partly paid"
       : irn ?
-        real(irn.IrnStatus) && irn.IrnStatus !== "Completed" ?
-          `IRN ${irn.IrnStatus}`
-        : asOf && days(irn.IrnDate, asOf) > limits.paymentDays ? "Payment Due"
+        irnStatus && !RECEIVED.includes(irnStatus) ? `IRN ${irnStatus}`
+        : days(irn.IrnDate, today) > limits.paymentDays ? "Payment Due"
         : "Awaiting payment"
-      : asOf && days(date, asOf) > IRN_DAYS ? `IRN missing (> ${IRN_DAYS} days)`
-      : asOf && days(date, asOf) > limits.irnDays ? "IRN Pending"
+      : days(date, today) > limits.irnDays ? "IRN Pending"
       : "Awaiting IRN";
 
     return {
