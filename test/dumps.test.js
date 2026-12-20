@@ -1022,10 +1022,8 @@ describe("saved reconciliation statuses", () => {
     ),
   );
 
-  test("kept when a file only adds rows, cleared when a later one replaces rows", async () => {
+  test("cleared by any payment file, even one that only adds rows", async () => {
     await upload("payout", payoutFile(2));
-    expect(saved()).toBe(1);
-    await upload("payout", payoutFile(3)); // C0, C1 again, C2 new
     expect(saved()).toBe(0);
   });
 

@@ -86,6 +86,9 @@ export function reset() {
   db.run(
     "CREATE TABLE TrnInvoiceRecon (BillNo TEXT PRIMARY KEY, InvoiceDate TEXT, BusyAmount REAL, Status TEXT, IsClosed INTEGER, Result TEXT)",
   );
+  db.run(
+    "CREATE TABLE MstAppSetting (SettingKey TEXT PRIMARY KEY, SettingValue TEXT, UpdatedBy INTEGER)",
+  );
   db.run(`INSERT INTO MstPage VALUES ${PAGE_ROWS}`);
   db.run(`INSERT INTO MstRole VALUES ${ROLE_ROWS}`);
   db.run(`INSERT INTO MapRolePage VALUES ${ROLE_PAGE_ROWS}`);

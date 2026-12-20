@@ -144,6 +144,45 @@ describe("reconciliation rules", () => {
     expect(late.Checks).toBe("Payment missing");
   });
 
+  test("a wait turns into pending or due after 7 days", () => {
+    // As of 2026-11-20, the newest IRN date (invoice 9's).
+    const rows = run({
+      invoices: [
+        invoice(1, { InvoiceDate: "2026-11-13" }),
+        invoice(2, { InvoiceDate: "2026-11-12" }),
+        invoice(3, { InvoiceDate: "2026-11-08" }),
+        invoice(4, { InvoiceDate: "2026-11-07" }),
+        invoice(5),
+        invoice(6),
+      ],
+      irns: [
+        irn(5, { IrnDate: "2026-11-13" }),
+        irn(6, { IrnDate: "2026-11-12" }),
+        irn(9),
+      ],
+    });
+    expect(rows.map((r) => r.Status)).toEqual([
+      "Awaiting IRN",
+      "IRN Pending",
+      "IRN Pending",
+      "IRN missing (> 12 days)",
+      "Awaiting payment",
+      "Payment Due",
+    ]);
+  });
+
+  test("the day limits can be changed", () => {
+    const rows = run({
+      invoices: [invoice(1, { InvoiceDate: "2026-11-15" }), invoice(5)],
+      irns: [irn(5, { IrnDate: "2026-11-15" }), irn(9)],
+      days: { irnDays: 3, paymentDays: 10 },
+    });
+    expect(rows.map((r) => r.Status)).toEqual([
+      "IRN Pending",
+      "Awaiting payment",
+    ]);
+  });
+
   test("unpaid invoices take their status from the IRN and its age", () => {
     const rows = run({
       invoices: [
@@ -299,8 +338,8 @@ describe("POST /Report/reconciliation", () => {
       ["VIJ/3/2026-27", "Awaiting IRN"],
     ]);
     expect(again.counts).toEqual([
-      { status: "Fully paid", count: 1 },
-      { status: "Awaiting IRN", count: 1 },
+      { status: "Fully paid", count: 1, amount: 118 },
+      { status: "Awaiting IRN", count: 1, amount: 118 },
     ]);
     const only = (await ask({ status: "Awaiting IRN", search: "flipkart" }))
       .obj;
@@ -359,5 +398,27 @@ describe("POST /Report/reconciliation", () => {
     expect((await ask2({ bill: "VIJ/9/2026-27" })).status).toBe(422);
     expect((await ask2({})).status).toBe(422);
     expect((await ask2({ bill: "VIJ/1/2026-27" }, 2)).status).toBe(403);
+  });
+
+  test("the day limits are saved, checked and used", async () => {
+    const settings = (body, as = 1) =>
+      call("/Report/settings", {
+        as,
+        ...(body && { method: "POST", body }),
+      });
+    expect((await settings()).obj).toEqual({ irnDays: 7, paymentDays: 7 });
+    for (const bad of [
+      { irnDays: 12, paymentDays: 7 },
+      { irnDays: 0, paymentDays: 7 },
+      { irnDays: 5, paymentDays: 2.5 },
+      { irnDays: "5", paymentDays: 7 },
+      {},
+    ])
+      expect((await settings(bad)).status).toBe(422);
+    expect((await settings({ irnDays: 3, paymentDays: 20 })).status).toBe(200);
+    expect((await settings()).obj).toEqual({ irnDays: 3, paymentDays: 20 });
+    expect((await settings({ irnDays: 3, paymentDays: 3 }, 2)).status).toBe(
+      403,
+    );
   });
 });

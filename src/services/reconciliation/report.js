@@ -4,6 +4,7 @@ import { execute, query, queryFirst } from "../../db/index.js";
 import { realDay, searchText } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { COLUMNS, GROUPS, reconcile } from "./build.js";
+import { waitDays } from "./settings.js";
 
 /** Rows of uploads that count; a later upload's rows replace older ones. */
 const CURRENT =
@@ -13,7 +14,9 @@ const STATUS_ORDER = [
   "Fully paid",
   "Partly paid",
   "Awaiting payment",
+  "Payment Due",
   "Awaiting IRN",
+  "IRN Pending",
 ];
 /** Invoices saved per statement: six values each, and SQL Server allows 2,100. */
 const SAVE_CHUNK = 100;
@@ -96,18 +99,24 @@ export async function forgetSavedStatuses() {
   }
 }
 
-/** Status names with their counts, the usual ones first. */
+/** Status names with their invoice counts and amounts with GST, the usual ones first. */
 function summary(list) {
   const counts = new Map();
-  for (const row of list)
-    counts.set(row.Status, (counts.get(row.Status) ?? 0) + 1);
+  for (const row of list) {
+    const [count, amount] = counts.get(row.Status) ?? [0, 0];
+    counts.set(row.Status, [count + 1, amount + cents(row.AmountWithGst)]);
+  }
   const rank = (status) => {
     const i = STATUS_ORDER.indexOf(status);
     return i === -1 ? STATUS_ORDER.length : i;
   };
   return [...counts]
     .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
-    .map(([status, count]) => ({ status, count }));
+    .map(([status, [count, amount]]) => ({
+      status,
+      count,
+      amount: amount / 100,
+    }));
 }
 
 /** One row per bill; the report's "BUSY amount" is the sheet's AMT WITH GST column, which holds no GST. */
@@ -158,6 +167,7 @@ export async function reconciliationWorking(bill) {
   } = reconcile({
     invoices: [invoice],
     ...(await loadDocuments()),
+    days: await waitDays(),
     working: true,
   });
   return succeeded({
@@ -201,7 +211,11 @@ export async function reconciliation(filters = {}) {
   let fresh = [];
   if (open.length) {
     const documents = await loadDocuments();
-    ({ asOf, rows: fresh } = reconcile({ invoices: open, ...documents }));
+    ({ asOf, rows: fresh } = reconcile({
+      invoices: open,
+      ...documents,
+      days: await waitDays(),
+    }));
     await saveStatuses(fresh);
   } else {
     const latest = await queryFirst(

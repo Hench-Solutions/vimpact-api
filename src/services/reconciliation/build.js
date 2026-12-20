@@ -8,7 +8,9 @@ const BANK_DAYS = 2;
 /** A credit matched without a reference may differ by this share. */
 const PROBABLE_SHARE = 0.01;
 /** Flipkart takes this many days to raise an IRN, and to pay, before it is missing. */
-const IRN_DAYS = 12;
+export const IRN_DAYS = 12;
+/** A wait older than this is pending (IRN) or due (payment); the office can change both. */
+export const DEFAULT_DAYS = { irnDays: 7, paymentDays: 7 };
 const PAYMENT_DAYS = 10;
 /** One rupee of rounding, and the gap between invoice amounts worth a look, in cents. */
 const ROUNDING = 100;
@@ -199,7 +201,14 @@ const billKey = (bill) =>
  * Returns { asOf, rows }; asOf is the newest IRN date, never today.
  * working adds each row's Working: the sums and bank lines behind its status.
  */
-export function reconcile({ invoices, irns, payments, bank, working }) {
+export function reconcile({
+  invoices,
+  irns,
+  payments,
+  bank,
+  working,
+  days: limits = DEFAULT_DAYS,
+}) {
   const asOf = irns.reduce(
     (latest, i) => (i.IrnDate > latest ? i.IrnDate : latest),
     "",
@@ -288,8 +297,10 @@ export function reconcile({ invoices, irns, payments, bank, working }) {
       : irn ?
         real(irn.IrnStatus) && irn.IrnStatus !== "Completed" ?
           `IRN ${irn.IrnStatus}`
+        : asOf && days(irn.IrnDate, asOf) > limits.paymentDays ? "Payment Due"
         : "Awaiting payment"
       : asOf && days(date, asOf) > IRN_DAYS ? `IRN missing (> ${IRN_DAYS} days)`
+      : asOf && days(date, asOf) > limits.irnDays ? "IRN Pending"
       : "Awaiting IRN";
 
     return {

@@ -32,29 +32,30 @@ VITE_API_URL=http://localhost:8000
 
 ## Endpoint map (.NET → Node)
 
-| Method | Path                             | Auth       | Notes                                                                |
-| ------ | -------------------------------- | ---------- | -------------------------------------------------------------------- |
-| `POST` | `/Auth`                          | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`                    |
-| `POST` | `/User`                          | Admin¹     | Mode: `Add` \| `Update` \| `Login`                                   |
-| `GET`  | `/User/list`                     | Admin      | Active users                                                         |
-| `POST` | `/GatePass`                      | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto`                   |
-| `GET`  | `/GatePass/list`                 | Guard      | Guard's own history                                                  |
-| `GET`  | `/GatePass/all`                  | Office     | Office view (all guards)                                             |
-| `GET`  | `/GatePass/{id}/photos`          | Office/own | Photo URLs                                                           |
-| `POST` | `/GatePass/ocr`                  | Office     | Google Vision OCR (fills blank fields only)                          |
-| `POST` | `/GatePass/invoice`              | Office     | Manual invoice save                                                  |
-| `POST` | `/GatePass/purchases`            | Office     | Purchase vouchers matching an invoice number or party name           |
-| `GET`  | `/gatepass/**`                   | Office     | Photos (streams from S3)                                             |
-| `POST` | `/Dump`                          | Uploads²   | `Initiate` \| `Complete` \| `Retry` \| `Cancel` \| `Delete`³         |
-| `GET`  | `/Dump/types`, `/list`           | Uploads²   | File types; upload history                                           |
-| `GET`  | `/Dump/{id}`                     | Uploads²   | One upload; also `/rows` and `/file`                                 |
-| `GET`  | `/Dump/records`                  | Uploads²   | Search current records of one or all documents                       |
-| `GET`  | `/Label/invoices`                | Labels     | Saved invoice lines between two dates, for printing                  |
-| `POST` | `/Label/upload`                  | Labels     | `Initiate` \| `Complete` \| `Cancel`; saves an invoice file          |
-| `POST` | `/Report/reconciliation`         | Reconc.    | Invoice reconciliation; needs a date range, status or text           |
-| `POST` | `/Report/reconciliation/working` | Reconc.    | One invoice's sums, payment lines and bank credits behind its status |
-| `GET`  | `/`                              | —          | Swagger UI                                                           |
-| `GET`  | `/health`                        | —          | Liveness                                                             |
+| Method         | Path                             | Auth       | Notes                                                                   |
+| -------------- | -------------------------------- | ---------- | ----------------------------------------------------------------------- |
+| `POST`         | `/Auth`                          | Anonymous  | Mode: `ValidateMobile` \| `SetPin` \| `VerifyPin`                       |
+| `POST`         | `/User`                          | Admin¹     | Mode: `Add` \| `Update` \| `Login`                                      |
+| `GET`          | `/User/list`                     | Admin      | Active users                                                            |
+| `POST`         | `/GatePass`                      | Guard      | Multipart Mode: `Add` \| `Delete` \| `DeletePhoto`                      |
+| `GET`          | `/GatePass/list`                 | Guard      | Guard's own history                                                     |
+| `GET`          | `/GatePass/all`                  | Office     | Office view (all guards)                                                |
+| `GET`          | `/GatePass/{id}/photos`          | Office/own | Photo URLs                                                              |
+| `POST`         | `/GatePass/ocr`                  | Office     | Google Vision OCR (fills blank fields only)                             |
+| `POST`         | `/GatePass/invoice`              | Office     | Manual invoice save                                                     |
+| `POST`         | `/GatePass/purchases`            | Office     | Purchase vouchers matching an invoice number or party name              |
+| `GET`          | `/gatepass/**`                   | Office     | Photos (streams from S3)                                                |
+| `POST`         | `/Dump`                          | Uploads²   | `Initiate` \| `Complete` \| `Retry` \| `Cancel` \| `Delete`³            |
+| `GET`          | `/Dump/types`, `/list`           | Uploads²   | File types; upload history                                              |
+| `GET`          | `/Dump/{id}`                     | Uploads²   | One upload; also `/rows` and `/file`                                    |
+| `GET`          | `/Dump/records`                  | Uploads²   | Search current records of one or all documents                          |
+| `GET`          | `/Label/invoices`                | Labels     | Saved invoice lines between two dates, for printing                     |
+| `POST`         | `/Label/upload`                  | Labels     | `Initiate` \| `Complete` \| `Cancel`; saves an invoice file             |
+| `POST`         | `/Report/reconciliation`         | Reconc.    | Invoice reconciliation; needs a date range, status or text              |
+| `POST`         | `/Report/reconciliation/working` | Reconc.    | One invoice's sums, payment lines and bank credits behind its status    |
+| `GET` / `POST` | `/Report/settings`               | Reconc.    | Days before a wait is IRN Pending or Payment Due; table `MstAppSetting` |
+| `GET`          | `/`                              | —          | Swagger UI                                                              |
+| `GET`          | `/health`                        | —          | Liveness                                                                |
 
 ² Any role with the Data Uploads page.
 

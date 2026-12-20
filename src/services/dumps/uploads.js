@@ -246,16 +246,6 @@ const alreadyUploaded = (id) =>
 const feedsReconciliation = (type) =>
   ["bank", "grn", "payout"].some((key) => type === readyType(key));
 
-/** Whether this upload replaced rows of earlier ones that the reconciliation uses. */
-async function replacedRows(type, id) {
-  if (!feedsReconciliation(type)) return false;
-  const row = await queryFirst(
-    `SELECT COUNT(*) AS Replaced FROM dbo.${type.table} WHERE ReplacedBy = @DumpId`,
-    { DumpId: id },
-  );
-  return row?.Replaced > 0;
-}
-
 /** Reads the stored file and saves all of its rows, or none of them. */
 async function processDump(dump, attempt) {
   const type = readyType(dump.TypeKey);
@@ -287,8 +277,8 @@ async function processDump(dump, attempt) {
       if (await findDump(dump.DumpId)) await fail(dump, attempt, SAVE_BROKE);
       else await clearRows(type, dump.DumpId); // deleted while saving
     } else {
-      // A corrected file: invoices worked out from the old rows are stale.
-      if (await replacedRows(type, dump.DumpId)) await forgetSavedStatuses();
+      // Even rows that only add, like a later debit note, can change a closed invoice.
+      if (feedsReconciliation(type)) await forgetSavedStatuses();
       if (type === readyType("purchase")) await recheckPasses();
     }
   } catch (err) {
