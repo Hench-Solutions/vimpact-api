@@ -12,6 +12,10 @@ import { reconcile } from "../src/services/reconciliation/build.js";
 import * as db from "./fakeDb.js";
 import { call } from "./fakeDb.js";
 
+// After fakeDb has swapped in the test environment.
+const { isClosed, summary } =
+  await import("../src/services/reconciliation/report.js");
+
 const invoice = (n, over) => ({
   BillNo: `VIJ/${n}/2026-27`,
   InvoiceDate: "2026-11-01",
@@ -87,6 +91,41 @@ describe("reconciliation rules", () => {
       DebitNoteAmount: -20,
       Checks: "",
     });
+  });
+
+  test("paid but for up to 11% held back is fully paid; more is partly paid", () => {
+    const status = (amount) =>
+      run({
+        invoices: [invoice(1)],
+        irns: [irn(1)],
+        payments: [pay(1, amount, "HSBCN52026111004016225")],
+        bank: [credit("HSBCN30604016225", amount - 5)],
+      })[0].Status;
+    // Owed 1179 (1180 less 1 TDS): 11% is 129.69.
+    expect(status(1050)).toBe("Fully paid"); // 129 held
+    expect(status(1049)).toBe("Partly paid"); // 130 held
+  });
+
+  test("a row with money still held back is not closed for good", () => {
+    const [row] = run({
+      invoices: [invoice(1)],
+      irns: [irn(1)],
+      payments: [pay(1, 1100, "HSBCN52026111004016225")],
+      bank: [credit("HSBCN30604016225", 1095)],
+    });
+    expect([row.Status, row.Balance]).toEqual(["Fully paid", 79]);
+    expect(isClosed(row)).toBe(false);
+  });
+
+  test("the summary adds what came into the bank, else the invoice with GST", () => {
+    const row = (Status, BankAmount) => ({
+      Status,
+      BankAmount,
+      AmountWithGst: 118,
+    });
+    expect(
+      summary([row("Partly paid", 100), row("Partly paid", null)]),
+    ).toEqual([{ status: "Partly paid", count: 2, amount: 218 }]);
   });
 
   test("one day's unmatched references against one credit, marked probable", () => {
@@ -252,7 +291,7 @@ describe("the working behind a status", () => {
     }).rows;
     const w = row.Working;
     expect([w.due, w.settled, w.balance]).toEqual([1179, 1129, 50]);
-    expect(row.Status).toBe("Partly paid");
+    expect(row.Status).toBe("Fully paid"); // 50 of 1179 is still held back
     expect(w.payments.map((p) => [p.kind, p.bank.result])).toEqual([
       ["Cash", "Matched"],
       ["Cash", "Not found in the bank statement"],

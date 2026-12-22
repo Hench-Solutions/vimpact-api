@@ -23,8 +23,9 @@ const SAVE_CHUNK = 100;
 
 const rows = async (sql, params) => (await query(sql, params)).recordset || [];
 
-/** Fully paid and every payment seen in the bank: nothing left to follow. */
-const isClosed = (row) => row.Status === "Fully paid" && row.Checks === "";
+/** Fully paid, every payment seen in the bank and nothing held back: nothing left to follow. */
+export const isClosed = (row) =>
+  row.Status === "Fully paid" && row.Checks === "" && row.Balance <= 1;
 
 const cents = (amount) => Math.round(Number(amount) * 100);
 
@@ -99,12 +100,15 @@ export async function forgetSavedStatuses() {
   }
 }
 
-/** Status names with their invoice counts and amounts with GST, the usual ones first. */
-function summary(list) {
+/** Status names with their counts and amounts, the usual ones first: what reached the bank, else the invoice with GST. */
+export function summary(list) {
   const counts = new Map();
   for (const row of list) {
     const [count, amount] = counts.get(row.Status) ?? [0, 0];
-    counts.set(row.Status, [count + 1, amount + cents(row.AmountWithGst)]);
+    counts.set(row.Status, [
+      count + 1,
+      amount + cents(row.BankAmount ?? row.AmountWithGst),
+    ]);
   }
   const rank = (status) => {
     const i = STATUS_ORDER.indexOf(status);

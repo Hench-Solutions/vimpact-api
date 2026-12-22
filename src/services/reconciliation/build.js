@@ -24,6 +24,8 @@ export const todayInIndia = () =>
   );
 /** One rupee of rounding, and the gap between invoice amounts worth a look, in cents. */
 const ROUNDING = 100;
+/** The payment partner holds back up to this share until Flipkart confirms delivery; still fully paid. */
+const HELD_SHARE = 0.11;
 const AMOUNT_GAP = 1000;
 
 export const GROUPS = [
@@ -308,7 +310,7 @@ export function reconcile({
       checks.push(`IRN report says ${irnStatus}`);
     const status =
       paid.length ?
-        balance <= ROUNDING ?
+        balance <= Math.max(ROUNDING, due * HELD_SHARE) ?
           "Fully paid"
         : "Partly paid"
       : irn ?
