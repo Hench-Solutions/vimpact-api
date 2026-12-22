@@ -13,6 +13,7 @@ const CURRENT =
 const STATUS_ORDER = [
   "Fully paid",
   "Partly paid",
+  "Paid, not in bank",
   "Awaiting payment",
   "Payment Due",
   "Awaiting IRN",
@@ -100,14 +101,15 @@ export async function forgetSavedStatuses() {
   }
 }
 
-/** Status names with their counts and amounts, the usual ones first: what reached the bank, else the invoice with GST. */
+/** Status names with their counts and amounts, the usual ones first: what reached the bank for paid invoices, else the invoice with GST. */
 export function summary(list) {
   const counts = new Map();
   for (const row of list) {
     const [count, amount] = counts.get(row.Status) ?? [0, 0];
     counts.set(row.Status, [
       count + 1,
-      amount + cents(row.BankAmount ?? row.AmountWithGst),
+      amount +
+        cents(row.Settled == null ? row.AmountWithGst : (row.BankAmount ?? 0)),
     ]);
   }
   const rank = (status) => {

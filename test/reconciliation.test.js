@@ -117,15 +117,98 @@ describe("reconciliation rules", () => {
     expect(isClosed(row)).toBe(false);
   });
 
-  test("the summary adds what came into the bank, else the invoice with GST", () => {
-    const row = (Status, BankAmount) => ({
+  test("a paid invoice adds only what reached the bank; an unpaid one its invoice", () => {
+    const row = (Status, Settled, BankAmount) => ({
       Status,
+      Settled,
       BankAmount,
       AmountWithGst: 118,
     });
     expect(
-      summary([row("Partly paid", 100), row("Partly paid", null)]),
-    ).toEqual([{ status: "Partly paid", count: 2, amount: 218 }]);
+      summary([
+        row("Fully paid", 105, 100),
+        row("Paid, not in bank", 105, null),
+        row("Awaiting IRN", null, null),
+      ]).map((s) => [s.status, s.amount]),
+    ).toEqual([
+      ["Fully paid", 100],
+      ["Paid, not in bank", 0],
+      ["Awaiting IRN", 118],
+    ]);
+  });
+
+  test("a UTR credited with more than the file lists is received, and noted", () => {
+    const [row] = run({
+      invoices: [invoice(1)],
+      irns: [irn(1)],
+      payments: [pay(1, 1179, "UTR00000001")],
+      bank: [credit("X00000001", 5000)],
+    });
+    expect([row.Status, row.BankAmount, row.BankDates, row.Checks]).toEqual([
+      "Fully paid",
+      1174,
+      "10-11-2026",
+      "UTR00000001 is in bank with a larger amount (5000)",
+    ]);
+  });
+
+  test("paid by the file but not found in the bank is not fully paid", () => {
+    for (const [utr, bank] of [
+      ["UTR00000001", []],
+      ["UTR00000001", [credit("X00000001", 60)]],
+      [null, []],
+    ]) {
+      const [row] = run({
+        invoices: [invoice(1)],
+        irns: [irn(1)],
+        payments: [pay(1, 1179, utr)],
+        bank,
+      });
+      expect([row.Status, row.BankAmount]).toEqual(["Paid, not in bank", null]);
+      expect(isClosed(row)).toBe(false);
+    }
+  });
+
+  test("payments with no UTR that are not set-offs are matched by amount", () => {
+    const rows = run({
+      invoices: [invoice(1), invoice(2)],
+      payments: [pay(1, 1179, null), pay(2, 1179, null)],
+      // The bank took 12 on 2348: within 1%.
+      bank: [credit("SCBLH1", 2336)],
+    });
+    expect([rows[0].Status, rows[0].BankAmount]).toEqual(["Fully paid", 1174]);
+    expect(rows[1].Status).toBe("Fully paid");
+    expect(rows[0].Checks).toBe(
+      "1179 paid with no UTR; probable bank match (by amount only)",
+    );
+  });
+
+  test("fully paid while no more than 11% of the amount due is missing from the bank", () => {
+    const status = (first, rest) =>
+      run({
+        invoices: [invoice(1)],
+        irns: [irn(1)],
+        payments: [
+          pay(1, first, "UTR00000001"),
+          pay(1, rest, "UTR00000002", { PaymentDate: "2026-11-18" }),
+        ],
+        bank: [credit("X00000001", first - 5)],
+      })[0].Status;
+    // Owed 1179: 11% is 129.69.
+    expect(status(1050, 129)).toBe("Fully paid");
+    expect(status(1049, 130)).toBe("Paid, not in bank");
+  });
+
+  test("a negative line lowers what its UTR should have brought in", () => {
+    const [row] = run({
+      invoices: [invoice(1)],
+      payments: [
+        pay(1, 1279, "UTR00000001"),
+        pay(1, -100, "UTR00000001", { BankCharges: 0 }),
+      ],
+      bank: [credit("X00000001", 1174)],
+    });
+    expect(row.Checks).toBe("");
   });
 
   test("one day's unmatched references against one credit, marked probable", () => {
@@ -246,6 +329,14 @@ describe("reconciliation rules", () => {
     expect(rows.map((r) => r.Status)).toEqual(["IRN Pending", "Payment Due"]);
   });
 
+  test("of two IRNs made the same day, the rejected one is passed over", () => {
+    const pair = [irn(1), irn(1, { IrnId: "IRN1R", IrnStatus: "Rejected" })];
+    for (const irns of [pair, [...pair].reverse()]) {
+      const [row] = run({ invoices: [invoice(1)], irns });
+      expect([row.IrnId, row.Status]).toEqual(["IRN1", "Awaiting payment"]);
+    }
+  });
+
   test("unpaid invoices take their status from the IRN and its age", () => {
     const rows = run({
       invoices: [
@@ -291,7 +382,7 @@ describe("the working behind a status", () => {
     }).rows;
     const w = row.Working;
     expect([w.due, w.settled, w.balance]).toEqual([1179, 1129, 50]);
-    expect(row.Status).toBe("Fully paid"); // 50 of 1179 is still held back
+    expect(row.Status).toBe("Fully paid"); // only 100 of 1179 is not in the bank
     expect(w.payments.map((p) => [p.kind, p.bank.result])).toEqual([
       ["Cash", "Matched"],
       ["Cash", "Not found in the bank statement"],

@@ -97,20 +97,23 @@ const last8 = (value) => {
   return digits.length >= 8 ? digits.slice(-8) : null;
 };
 
+/** A payment is looked for by its UTR; with none, by its check. */
+const bankKey = (p) => p.UtrNumber || `check ${p.CheckNumber}`;
+
 /**
- * UTR -> { date, probable } or { amountDiffers }. First by the last 8 digits,
+ * bankKey -> { date, probable } or { amountDiffers }. First by the last 8 digits,
  * the date and the amount together. What is left carries no usable reference:
- * the unmatched payments of one day are added up against one unused credit.
+ * one day's unmatched payments are added up against one unused credit, those
+ * with a UTR first, then those without.
  * Uses every payment, so the dates asked for change nothing.
  */
 function matchBank(payments, bank) {
-  const utrs = [...groupBy(payments, (p) => p.UtrNumber)].map(
-    ([utr, lines]) => ({
-      utr,
-      date: lines[0].PaymentDate,
-      net: lines.reduce((total, p) => total + net(p), 0),
-    }),
-  );
+  const utrs = [...groupBy(payments, bankKey)].map(([utr, lines]) => ({
+    utr,
+    noUtr: !lines[0].UtrNumber,
+    date: lines[0].PaymentDate,
+    net: lines.reduce((total, p) => total + net(p), 0),
+  }));
   const credits = bank.filter((line) => Number(line.Deposit) > 0);
   const used = new Set();
   const found = new Map();
@@ -123,11 +126,14 @@ function matchBank(payments, bank) {
     const same = credits.filter(
       (l) => digits && free(l, item.date) && last8(l.RefNo) === digits,
     );
-    const line = same.find((l) => gap(l, item.net) <= ROUNDING);
+    const exact = same.find((l) => gap(l, item.net) <= ROUNDING);
+    // The bank got more than the file lists: these lines are part of it.
+    const line = exact ?? same.find((l) => cents(Number(l.Deposit)) > item.net);
     if (line) {
       used.add(line);
       found.set(item.utr, {
         date: line.TxnDate,
+        ...(!exact && { larger: Number(line.Deposit) }),
         line,
         expected: item.net,
       });
@@ -141,7 +147,13 @@ function matchBank(payments, bank) {
     }
   }
   const open = utrs.filter((item) => !found.has(item.utr));
-  for (const [date, items] of groupBy(open, (item) => item.date)) {
+  const byDay = [false, true].flatMap((noUtr) => [
+    ...groupBy(
+      open.filter((item) => item.noUtr === noUtr),
+      (item) => item.date,
+    ),
+  ]);
+  for (const [date, items] of byDay) {
     const total = items.reduce((sum, item) => sum + item.net, 0);
     const fits = credits.filter(
       (l) => free(l, date) && gap(l, total) <= total * PROBABLE_SHARE,
@@ -180,12 +192,18 @@ function setOffLines(payments) {
 /** How one payment line stands against the bank statement, for the working. */
 function bankView(p, setOff, match) {
   if (setOff.has(p)) return { result: "Set-off: no money moved" };
-  if (!p.UtrNumber) return { result: "No UTR, so not looked for in the bank" };
-  if (!match) return { result: "Not found in the bank statement" };
+  if (!match)
+    return {
+      result:
+        p.UtrNumber ?
+          "Not found in the bank statement"
+        : "No UTR, and no bank credit fits its amount",
+    };
   const { line, expected, together } = match;
   return {
     result:
       match.amountDiffers !== undefined ? "Found, but the amount differs"
+      : match.larger !== undefined ? "Found, in a larger credit"
       : match.probable ? "Probable match, by amount only"
       : "Matched",
     date: line.TxnDate,
@@ -235,11 +253,16 @@ export function reconcile({
     payments.filter((p) => p.InvoiceType === "CREDIT"),
     (p) => p.InvoiceNumber.split("-").at(-1),
   );
+  const setOff = setOffLines(payments);
   const found = matchBank(
-    standard.filter((p) => p.UtrNumber && p.PaymentAmount !== null),
+    standard.filter(
+      (p) =>
+        !setOff.has(p) &&
+        p.PaymentAmount !== null &&
+        (p.UtrNumber || net(p) > 0),
+    ),
     bank,
   );
-  const setOff = setOffLines(payments);
 
   const rows = invoices.map((invoice, index) => {
     const { BillNo: bill, InvoiceDate: date } = invoice;
@@ -250,7 +273,8 @@ export function reconcile({
     const matches = [...(irnByBill.get(billKey(bill)) ?? [])].sort(
       (a, b) =>
         (b.VendorInvoiceId === bill) - (a.VendorInvoiceId === bill) ||
-        String(b.IrnDate).localeCompare(String(a.IrnDate)),
+        String(b.IrnDate).localeCompare(String(a.IrnDate)) ||
+        (a.IrnStatus === "Rejected") - (b.IrnStatus === "Rejected"),
     );
     const irn = matches[0];
     if (matches.length > 1) checks.push(`${matches.length} IRNs for this bill`);
@@ -273,18 +297,26 @@ export function reconcile({
     ];
     const cash = paid.filter((p) => !setOff.has(p));
     const adjusted = paid.filter((p) => setOff.has(p));
-    const seen = cash.filter((p) => found.get(p.UtrNumber)?.date);
+    const seen = cash.filter((p) => found.get(bankKey(p))?.date);
     for (const p of cash) {
-      const match = found.get(p.UtrNumber);
-      if (!p.UtrNumber)
-        checks.push(`${p.PaymentAmount} paid with no UTR; not seen in bank`);
-      else if (!match) checks.push(`${p.UtrNumber} not found in bank`);
+      const match = found.get(bankKey(p));
+      const name = p.UtrNumber || `${p.PaymentAmount} paid with no UTR;`;
+      if (!match)
+        checks.push(
+          p.UtrNumber ?
+            `${name} not found in bank`
+          : `${name} not seen in bank`,
+        );
       else if (match.amountDiffers)
         checks.push(
           `${p.UtrNumber} is in bank with a different amount (${match.amountDiffers})`,
         );
+      else if (match.larger !== undefined)
+        checks.push(
+          `${p.UtrNumber} is in bank with a larger amount (${match.larger})`,
+        );
       else if (match.probable)
-        checks.push(`${p.UtrNumber} probable bank match (by amount only)`);
+        checks.push(`${name} probable bank match (by amount only)`);
     }
 
     const fk = lines[0]?.InvoiceAmount ?? null;
@@ -292,6 +324,9 @@ export function reconcile({
     const settled = sumCents(paid, "PaymentAmount");
     const due = cents(Number(fk ?? 0)) + cents(Number(tds ?? 0));
     const balance = due - settled;
+    const held = Math.max(ROUNDING, due * HELD_SHARE);
+    // What the bank shows, plus what was adjusted without money moving.
+    const confirmed = sumCents([...seen, ...adjusted], "PaymentAmount");
     const debitTotal = sumCents(debit, "InvoiceAmount");
     if (fk !== null && Math.abs(cents(Number(fk)) - withGst) > AMOUNT_GAP)
       checks.push("Flipkart amount differs from BUSY amount + GST");
@@ -310,9 +345,9 @@ export function reconcile({
       checks.push(`IRN report says ${irnStatus}`);
     const status =
       paid.length ?
-        balance <= Math.max(ROUNDING, due * HELD_SHARE) ?
-          "Fully paid"
-        : "Partly paid"
+        balance > held ? "Partly paid"
+        : due - confirmed > held ? "Paid, not in bank"
+        : "Fully paid"
       : irn ?
         irnStatus && !RECEIVED.includes(irnStatus) ? `IRN ${irnStatus}`
         : days(irn.IrnDate, today) > limits.paymentDays ? "Payment Due"
@@ -345,7 +380,7 @@ export function reconcile({
       BankAmount:
         seen.length ? seen.reduce((t, p) => t + net(p), 0) / 100 : null,
       BankDates: unique(
-        seen.map((p) => dayFirst(found.get(p.UtrNumber).date)),
+        seen.map((p) => dayFirst(found.get(bankKey(p)).date)),
       ).join(", "),
       Status: status,
       SetOff:
@@ -366,7 +401,7 @@ export function reconcile({
             charges: charge(p) / 100,
             received: net(p) / 100,
             kind: setOff.has(p) ? "Set-off" : "Cash",
-            bank: bankView(p, setOff, found.get(p.UtrNumber)),
+            bank: bankView(p, setOff, found.get(bankKey(p))),
           })),
           debitNotes: debit.map((n) => ({
             number: n.InvoiceNumber,
