@@ -33,9 +33,6 @@ export const SAVE_BROKE =
 const TOO_BIG = "The file is larger than 20 MB.";
 const NOT_FOUND = "Upload not found.";
 
-/** SQL Server's codes for a unique index or constraint. */
-const isDuplicate = (err) => err.number === 2601 || err.number === 2627;
-
 /** A whole number, or its digits. Number() alone would make true or ["1"] into 1. */
 export const dumpId = (value) => {
   const id =
@@ -55,10 +52,7 @@ const findDump = (id) =>
   );
 
 /** Reserves an upload and returns a link the browser sends the file to. */
-export async function initiateUpload(
-  userId,
-  { TypeKey, FileName, Size, FileHash },
-) {
+export async function initiateUpload(userId, { TypeKey, FileName, Size }) {
   if (!isTypeKey(TypeKey)) return refused("Choose a file type.");
   if (!readyType(TypeKey))
     return refused("This file type is not supported yet.");
@@ -73,20 +67,6 @@ export async function initiateUpload(
   if (extension === "xls" && Number(Size) > MAX_XLS_BYTES)
     return refused(XLS_TOO_BIG);
   if (Number(Size) > MAX_FILE_BYTES) return refused(TOO_BIG);
-
-  // The browser's fingerprint of the file only spares a pointless upload; the
-  // stored file's own is checked again when it is saved.
-  if (typeof FileHash === "string" && /^[0-9a-f]{64}$/.test(FileHash)) {
-    const copy = await queryFirst(
-      `SELECT TOP 1 DumpId FROM dbo.TrnDump
-       WHERE TypeKey = @TypeKey AND FileHash = @FileHash AND IsActive = 1`,
-      { TypeKey, FileHash },
-    );
-    if (copy)
-      return refused(
-        `This exact file was already uploaded (upload #${copy.DumpId}). Nothing was uploaded.`,
-      );
-  }
 
   const storage = getStorage(); // before reserving, so a setup problem saves nothing
   // Our own name: the user's file name never becomes part of a storage key.
@@ -194,6 +174,10 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
   const result = await queryFirst(
     `SET XACT_ABORT ON;
      BEGIN TRAN;
+     -- The same file may be sent again; only its newest upload keeps the hash.
+     UPDATE dbo.TrnDump SET FileHash = NULL
+     WHERE TypeKey = @TypeKey AND FileHash = @FileHash AND IsActive = 1
+       AND DumpId <> @DumpId;
      UPDATE dbo.TrnDump
      SET Status = 'completed', FileHash = @FileHash, FileSize = @FileSize,
        RowTotal = @RowTotal, PeriodFrom = @PeriodFrom, PeriodTo = @PeriodTo,
@@ -213,6 +197,7 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
      WHERE DumpId = @DumpId AND Attempt = @Attempt AND Status = 'completed'`,
     {
       DumpId: dump.DumpId,
+      TypeKey: dump.TypeKey,
       Attempt: attempt,
       FileHash: hash,
       FileSize: size,
@@ -227,21 +212,6 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
   return !!result?.Changed;
 }
 
-async function earlierCopy(dump, hash) {
-  const row = await queryFirst(
-    `SELECT DumpId FROM dbo.TrnDump
-     WHERE TypeKey = @TypeKey AND FileHash = @FileHash AND IsActive = 1
-       AND DumpId <> @DumpId`,
-    { TypeKey: dump.TypeKey, FileHash: hash, DumpId: dump.DumpId },
-  );
-  return row?.DumpId ?? null;
-}
-
-const alreadyUploaded = (id) =>
-  new DumpFileError(
-    `This exact file was already uploaded${id ? ` (upload #${id})` : ""}.`,
-  );
-
 /** The bank, IRN and payment files, which a saved reconciliation status rests on. */
 const feedsReconciliation = (type) =>
   ["bank", "grn", "payout"].some((key) => type === readyType(key));
@@ -249,7 +219,6 @@ const feedsReconciliation = (type) =>
 /** Reads the stored file and saves all of its rows, or none of them. */
 async function processDump(dump, attempt) {
   const type = readyType(dump.TypeKey);
-  let hash = null;
   try {
     const storage = getStorage();
     const size = await storage.dumpSize(dump.FilePath);
@@ -260,9 +229,7 @@ async function processDump(dump, attempt) {
     const bytes = await storage.dumpRead(dump.FilePath);
     // It could have been replaced since its size was checked.
     if (bytes.length > MAX_FILE_BYTES) throw new DumpFileError(TOO_BIG);
-    hash = createHash("sha256").update(bytes).digest("hex");
-    const copy = await earlierCopy(dump, hash);
-    if (copy) throw alreadyUploaded(copy);
+    const hash = createHash("sha256").update(bytes).digest("hex");
 
     const { rows, summary } = readDump(dump.TypeKey, bytes);
     await clearRows(type, dump.DumpId); // left over from an earlier attempt
@@ -282,14 +249,12 @@ async function processDump(dump, attempt) {
       if (type === readyType("purchase")) await recheckPasses();
     }
   } catch (err) {
-    await fail(dump, attempt, await explain(dump, hash, err));
+    await fail(dump, attempt, explain(dump, err));
   }
 }
 
 /** What the uploader is told. Unexpected errors go to the log, not the screen. */
-async function explain(dump, hash, err) {
-  if (isDuplicate(err) && hash)
-    return alreadyUploaded(await earlierCopy(dump, hash)).message;
+function explain(dump, err) {
   if (err instanceof DumpFileError)
     return [err.message, ...err.details].join("\n").slice(0, MAX_ERROR);
   console.error(`Upload ${dump.DumpId} failed`, err);

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeEach, describe, expect, test } from "bun:test";
@@ -361,10 +360,6 @@ describe("what the page needs", () => {
     });
     const first = await upload("grn", grnFile());
     expect(first).toMatchObject({ status: "completed", canRetry: false });
-    expect(await upload("grn", grnFile())).toMatchObject({
-      status: "failed",
-      canRetry: false,
-    });
 
     db.failOn(/INSERT INTO TrnDumpPayoutRow/);
     expect(await upload("payout", payoutFile(3))).toMatchObject({
@@ -403,55 +398,21 @@ describe("what the page needs", () => {
 });
 
 describe("the same file twice", () => {
-  test("is refused, naming the earlier upload", async () => {
+  const active = () =>
+    db.db
+      .query("SELECT DumpId FROM TrnDumpGrnRow WHERE IsActive = 1")
+      .all()
+      .map((r) => r.DumpId);
+
+  test("is saved again, and its rows replace the earlier ones", async () => {
     const bytes = grnFile();
-    const first = await upload("grn", bytes);
+    await upload("grn", bytes);
     const again = await upload("grn", bytes);
-    expect(again.status).toBe("failed");
-    expect(again.error).toContain(`#${first.dumpId}`);
-    expect(count("TrnDumpGrnRow")).toBe(1);
+    expect(again.status).toBe("completed");
+    expect(active()).toEqual([again.dumpId]);
   });
 
-  test("is refused before anything is stored when the browser sends its fingerprint", async () => {
-    const bytes = grnFile();
-    const first = await upload("grn", bytes);
-    const FileHash = createHash("sha256").update(bytes).digest("hex");
-    const res = await post({
-      Mode: "Initiate",
-      TypeKey: "grn",
-      FileName: "copy.xlsx",
-      Size: bytes.length,
-      FileHash,
-    });
-    expect(res.status).toBe(422);
-    expect(res.message).toBe(
-      `This exact file was already uploaded (upload #${first.dumpId}). Nothing was uploaded.`,
-    );
-    expect(count("TrnDump")).toBe(1);
-    // Another type, a deleted upload, or a fingerprint that is not one: allowed.
-    for (const body of [
-      { TypeKey: "payout", FileHash },
-      { TypeKey: "grn", FileHash: "not-a-hash" },
-    ])
-      expect(
-        (await post({ Mode: "Initiate", FileName: "a.xlsx", Size: 9, ...body }))
-          .status,
-      ).toBe(200);
-    await post({ Mode: "Delete", DumpId: first.dumpId });
-    expect(
-      (
-        await post({
-          Mode: "Initiate",
-          TypeKey: "grn",
-          FileName: "a.xlsx",
-          Size: 9,
-          FileHash,
-        })
-      ).status,
-    ).toBe(200);
-  });
-
-  test("two at the same moment: exactly one is saved", async () => {
+  test("two at the same moment: both are saved, one set of rows counts", async () => {
     const bytes = grnFile();
     const a = await begin("grn", bytes);
     const b = await begin("grn", bytes);
@@ -460,14 +421,8 @@ describe("the same file twice", () => {
       [a, b].map(({ id }) => post({ Mode: "Complete", DumpId: id })),
     );
     const results = [await settled(a.id), await settled(b.id)];
-    expect(results.map((r) => r.status).sort()).toEqual([
-      "completed",
-      "failed",
-    ]);
-    expect(results.find((r) => r.status === "failed").error).toMatch(
-      /already uploaded/,
-    );
-    expect(count("TrnDumpGrnRow")).toBe(1);
+    expect(results.map((r) => r.status)).toEqual(["completed", "completed"]);
+    expect(active()).toHaveLength(1);
   });
 
   test("is allowed again once the first upload is deleted", async () => {
@@ -820,10 +775,12 @@ describe("delete", () => {
 
   test("deleting while it is processing never brings its rows back", async () => {
     const { id } = await begin("payout", payoutFile(150));
-    db.setLatency(5);
+    // Deleted between the first batch of rows and the save.
+    db.afterStatement(/INSERT INTO TrnDumpPayoutRow/, () =>
+      db.db.run(`UPDATE TrnDump SET IsActive = 0 WHERE DumpId = ${id}`),
+    );
     await post({ Mode: "Complete", DumpId: id });
-    await post({ Mode: "Delete", DumpId: id });
-    await sleep(200);
+    await sleep(50);
     expect(stored(id).IsActive).toBe(0);
     expect(stored(id).Status).not.toBe("completed");
     expect(count("TrnDumpPayoutRow")).toBe(0);
