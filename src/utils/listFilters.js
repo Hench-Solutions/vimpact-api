@@ -1,6 +1,6 @@
 // Safe values for paged, filtered lists, whatever the address bar says.
 
-const MAX_PAGE_SIZE = 100;
+const MAX_PAGE_SIZE = 1000;
 const MAX_PAGE = 1_000_000; // keeps the row offset a number SQL accepts
 const DEFAULT_PAGE_SIZE = 20;
 const MINUTE_MS = 60_000;

@@ -594,7 +594,7 @@ export const openApiSpec = {
           query("pageSize", {
             type: "integer",
             minimum: 1,
-            maximum: 100,
+            maximum: 1000,
             default: 20,
           }),
           query(

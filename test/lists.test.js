@@ -53,7 +53,7 @@ describe("paged gate pass list", () => {
   test("silly page values are made safe", async () => {
     expect(await list("?page=-3&pageSize=100000")).toMatchObject({
       page: 1,
-      pageSize: 100,
+      pageSize: 1000,
     });
     expect(await list("?page=abc&pageSize=0")).toMatchObject({
       page: 1,
