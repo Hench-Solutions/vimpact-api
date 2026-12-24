@@ -51,7 +51,8 @@ VITE_API_URL=http://localhost:8000
 | `GET`          | `/Dump/records`                  | Uploads²   | Search current records of one or all documents                          |
 | `GET`          | `/Label/invoices`                | Labels     | Saved invoice lines between two dates, for printing                     |
 | `POST`         | `/Label/upload`                  | Labels     | `Initiate` \| `Complete` \| `Cancel`; saves an invoice file             |
-| `POST`         | `/Report/reconciliation`         | Reconc.    | Invoice reconciliation; needs a date range, status or text              |
+| `POST`         | `/Report/reconciliation`         | Reconc.    | Invoice reconciliation; needs a date range, party, status or text       |
+| `GET`          | `/Report/parties`                | Reconc.    | Main parties to choose from, without their locations                    |
 | `POST`         | `/Report/reconciliation/working` | Reconc.    | One invoice's sums, payment lines and bank credits behind its status    |
 | `GET` / `POST` | `/Report/settings`               | Reconc.    | Days before a wait is IRN Pending or Payment Due; table `MstAppSetting` |
 | `GET`          | `/`                              | —          | Swagger UI                                                              |
@@ -125,9 +126,51 @@ DB stores relative paths like `/gatepass/{GatePassNo}/1.jpg` (unchanged Guard/of
 
 ## Data uploads
 
-Bank statement, GRN, vendor payout, invoice (the BUSY sales voucher export Label Printing reads) and purchase voucher (BUSY's purchase list) files. The browser sends the file straight to S3 (`dumps/{type}/{uuid}`) with a link from `Initiate`; `Complete` replies at once and the file is checked and saved in the background (`waitUntil` on Vercel). Rows show only when the whole upload is `completed`; work still `processing` after 3 minutes shows as failed with Retry. `Retry` does the work before it replies, so it does not depend on `waitUntil`. Columns and checks for each type are in `src/services/dumps/`. Files are limited to 20 MB (10 MB for the old `.xls` format) and 50,000 rows; anything over is refused whole. A file is also refused if any of it would be left out: data on a second sheet, a value in a column with no heading, a bank entry below the summary, an Excel error cell, an amount with more than 2 decimal places (3 for invoice quantity and price), or invoice lines that do not add up to the file's Total line. When an upload completes, older rows with the same key are marked `IsActive = 0` and `ReplacedBy` that upload (GRN: IRN ID; payout: invoice and check number; invoice: bill number, all its lines; purchase: supplier and bill number, all its lines; bank: date, reference, amounts and balance). Deleting the newer upload brings them back. The bucket's CORS rules must allow browser `PUT` with `Content-Type`.
+Bank statement, GRN, vendor payout, invoice (the BUSY sales voucher export Label Printing reads), sales return (BUSY's credit note list) and purchase voucher (BUSY's purchase list) files. The vendor payout report is read in both its older and newer column layouts. The browser sends the file straight to S3 (`dumps/{type}/{uuid}`) with a link from `Initiate`; `Complete` replies at once and the file is checked and saved in the background (`waitUntil` on Vercel). Rows show only when the whole upload is `completed`; work still `processing` after 3 minutes shows as failed with Retry. `Retry` does the work before it replies, so it does not depend on `waitUntil`. Columns and checks for each type are in `src/services/dumps/`. Files are limited to 20 MB (10 MB for the old `.xls` format) and 50,000 rows; anything over is refused whole. A file is also refused if any of it would be left out: data on a second sheet, a value in a column with no heading, a bank entry below the summary, an Excel error cell, an amount with more than 2 decimal places (3 for invoice quantity and price), or invoice lines that do not add up to the file's Total line. When an upload completes, older rows with the same key are marked `IsActive = 0` and `ReplacedBy` that upload (GRN: IRN ID; payout: invoice and check number; invoice and sales return: bill number, all its lines; purchase: supplier and bill number, all its lines; bank: date, reference, amounts and balance). Deleting the newer upload brings them back. The bucket's CORS rules must allow browser `PUT` with `Content-Type`.
 
 `TrnDump`, `TrnDumpBankRow`, `TrnDumpGrnRow`, `TrnDumpPayoutRow`, `TrnDumpInvoiceRow`, `TrnDumpPurchaseRow` (with `IsActive`, `ReplacedBy` and key indexes named `IX_<table>_Key`, which the save and delete name) and the `data.uploads` row in `MstPage` already exist in the project database. A change to a type's columns needs the matching change to its table. Deploy the API before the office app.
+
+Sales returns, the newer payout layout and the stored reconciliation need this, run once before the API that reads them is deployed (without it the reconciliation and every payout or sales return upload fail):
+
+```sql
+CREATE TABLE dbo.TrnDumpReturnRow (
+  RowId bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_TrnDumpReturnRow PRIMARY KEY NONCLUSTERED,
+  DumpId int NOT NULL CONSTRAINT FK_TrnDumpReturnRow_Dump REFERENCES dbo.TrnDump (DumpId),
+  ExcelRow int NOT NULL,
+  IsActive bit NOT NULL CONSTRAINT DF_TrnDumpReturnRow_IsActive DEFAULT (1),
+  ReplacedBy int NULL CONSTRAINT FK_TrnDumpReturnRow_ReplacedBy REFERENCES dbo.TrnDump (DumpId),
+  ReturnDate date NOT NULL,
+  BillNo nvarchar(200) NOT NULL,
+  SaleBillNo nvarchar(200) NOT NULL,
+  Particulars nvarchar(200) NULL,
+  ItemDetails nvarchar(1000) NOT NULL,
+  Quantity decimal(18,3) NULL,
+  Unit nvarchar(200) NULL,
+  Price decimal(18,3) NULL,
+  Amount decimal(18,2) NULL
+);
+CREATE CLUSTERED INDEX IX_TrnDumpReturnRow_Dump ON dbo.TrnDumpReturnRow (DumpId, RowId);
+CREATE INDEX IX_TrnDumpReturnRow_Key ON dbo.TrnDumpReturnRow (BillNo);
+CREATE INDEX IX_TrnDumpReturnRow_ReplacedBy ON dbo.TrnDumpReturnRow (ReplacedBy);
+
+ALTER TABLE dbo.TrnDumpPayoutRow ADD
+  Category nvarchar(200) NULL,
+  DueDate date NULL,
+  PaymentBankName nvarchar(200) NULL,
+  VendorSiteHoldFlag nvarchar(200) NULL,
+  InvoiceHoldFlag nvarchar(200) NULL;
+
+CREATE TABLE dbo.TrnReconReport (
+  ReportId int NOT NULL CONSTRAINT PK_TrnReconReport PRIMARY KEY,
+  FilesKey varchar(64) NOT NULL,
+  DayKey varchar(40) NOT NULL,
+  Report varchar(max) NOT NULL
+);
+```
+
+### Invoice reconciliation
+
+Built from the current rows of the five documents to the client's own Reconciliation sheet. Invoice amount is BUSY's `Amount` + 18% GST. What Flipkart holds back is the Hair Cut (partly paid); payments with no UTR are matched to the bank by day, and the gap (under 1%) is the payment partner's financing charge. The finished report is stored in `TrnReconReport` (one row, compressed). Until a file, the day or a day limit changes, a run uses it as it is. After a change, invoices already "Fully paid" stay as stored and only the rest are worked out again. Each fully paid row keeps a fingerprint of its own data (invoice, IRNs, payments, debit notes, returns, bank match), so a late return, a correction or a deleted file works out just the invoices it touches. All rows of the files are still read, since invoices share bank credits. A deploy works everything out once. An upload prepares it in the background. Rows changed by hand in the database are not noticed: delete the stored row afterwards. `TrnInvoiceRecon` is no longer used.
 
 ### Gate pass invoice check
 
@@ -148,9 +191,10 @@ Resulting keys: `gatepass/{GatePassNo}/1.jpg`, etc. No DB changes needed.
 
 1. Set Root Directory to `vimpact-api`.
 2. Set the four `AWS_*` vars for photo upload/serve (optional for list-only). No `PHOTO_STORAGE_PROVIDER` needed.
-3. Allow SQL Server connections from the host’s egress IPs.
-4. Point `VITE_API_URL` at the deployed API URL.
-5. One-time: sync existing photos to S3 (above).
+3. Keep "Automatically expose System Environment Variables" on (Settings → Environment Variables). Without `VERCEL_GIT_COMMIT_SHA` every new server start works the whole reconciliation out again.
+4. Allow SQL Server connections from the host’s egress IPs.
+5. Point `VITE_API_URL` at the deployed API URL.
+6. One-time: sync existing photos to S3 (above).
 
 ## Scripts
 

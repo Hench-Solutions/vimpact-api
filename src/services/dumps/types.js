@@ -1,6 +1,7 @@
 // The kinds of file that can be uploaded. Each lists its columns in file order:
 // [heading in the file, column in the database, kind]. A kind ending in "!" must
-// have a value. This one list drives the heading check, the reader, the insert
+// have a value; one ending in "?" is a column only some versions of the report
+// have. This one list drives the heading check, the reader, the insert
 // and the row view, so the database table must have the matching columns.
 
 /** Longest value for each text kind; the SQL columns are the same size. */
@@ -66,11 +67,13 @@ const PAYOUT_COLUMNS = [
   ["Po Number", "PoNumber", "text"],
   ["Invoice Number", "InvoiceNumber", "text!"],
   ["Original Invoice Number", "OriginalInvoiceNumber", "text"],
+  ["Category", "Category", "text?"],
   ["Invoice Type", "InvoiceType", "text"],
   ["Invoice Date", "InvoiceDate", "date"],
   ["Invoice Approval Status", "InvoiceApprovalStatus", "text"],
   ["Invoice Amount", "InvoiceAmount", "money"],
   ["Erp Id", "ErpId", "text"],
+  ["Due Date", "DueDate", "date?"],
   ["Currency", "Currency", "text"],
   ["Tds Amount", "TdsAmount", "money"],
   ["Unpaid Amount", "UnpaidAmount", "money"],
@@ -81,14 +84,17 @@ const PAYOUT_COLUMNS = [
   ["Payment Amount", "PaymentAmount", "money!"],
   ["Payment Description", "PaymentDescription", "long"],
   ["Check Cleared Date", "CheckClearedDate", "date"],
-  ["Zero Payment Number", "ZeroPaymentNumber", "text"],
+  ["Zero Payment Number", "ZeroPaymentNumber", "text?"],
+  ["Payment Bank Name", "PaymentBankName", "text?"],
   ["Utr Number", "UtrNumber", "text"],
   ["Bank Charges", "BankCharges", "money"],
   ["Bank Clearance Date", "BankClearanceDate", "date"],
   ["Bank Rejected Reason", "BankRejectedReason", "long"],
   ["Scf Nonscf", "ScfNonScf", "text"],
   ["Vendor Discount Amount", "VendorDiscountAmount", "money"],
-  ["Vendor Net Payable", "VendorNetPayable", "money"],
+  ["Vendor Net Payable", "VendorNetPayable", "money?"],
+  ["Vendor Site Hold Flag", "VendorSiteHoldFlag", "text?"],
+  ["Invoice Hold Flag", "InvoiceHoldFlag", "text?"],
 ];
 
 // BUSY's "List of Sales Vouchers", the same file Label Printing reads.
@@ -109,6 +115,19 @@ const INVOICE_COLUMNS = [
   ["AMT WITH GST", "AmountWithGst", "money"],
 ];
 
+// BUSY's "List of Sales Return (Cr. Note) Vouchers": what came back, against which bill.
+const RETURN_COLUMNS = [
+  ["Date", "ReturnDate", "date!"],
+  ["Vch/Bill No", "BillNo", "text!"],
+  ["VIMP SALE BILL NO", "SaleBillNo", "text!"],
+  ["Particulars", "Particulars", "text"],
+  ["Item Details", "ItemDetails", "long!"],
+  ["Qty.", "Quantity", "decimal"],
+  ["Unit", "Unit", "text"],
+  ["Price", "Price", "decimal"],
+  ["Amount", "Amount", "money"],
+];
+
 // BUSY's purchase voucher list: what the company bought, from whom, line by line.
 const PURCHASE_COLUMNS = [
   ["Date", "VoucherDate", "date!"],
@@ -127,8 +146,9 @@ const toColumns = (list) =>
   list.map(([heading, name, kind]) => ({
     heading,
     name,
-    kind: kind.replace("!", ""),
+    kind: kind.replace(/[!?]$/, ""),
     required: kind.endsWith("!"),
+    optional: kind.endsWith("?"),
   }));
 
 /**
@@ -199,6 +219,23 @@ export const DUMP_TYPES = {
         "Transporter",
       ],
       sums: ["Boxes", "Quantity", "Amount", "AmountWithGst"],
+    },
+  },
+  return: {
+    label: "Sales Return",
+    table: "TrnDumpReturnRow",
+    columns: toColumns(RETURN_COLUMNS),
+    search: ["BillNo", "SaleBillNo", "Particulars", "ItemDetails"],
+    periodColumn: "ReturnDate",
+    // A return sent again replaces all of its earlier item lines.
+    key: ["BillNo"],
+    vouchers: {
+      cells: 4,
+      totalRequired: true,
+      totals: [
+        ["Quantity", 1000],
+        ["Amount", 100],
+      ],
     },
   },
   purchase: {

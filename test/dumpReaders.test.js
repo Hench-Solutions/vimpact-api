@@ -13,6 +13,7 @@ import {
   payoutRow,
   PURCHASE_LINES,
   purchaseGrid,
+  returnGrid,
   serial,
   workbook,
 } from "./dumpFixtures.js";
@@ -206,11 +207,69 @@ describe("vendor payout", () => {
     });
   });
 
+  test("the newer report, with other columns, is read too", () => {
+    const old = ["Zero Payment Number", "Vendor Net Payable"];
+    const added = {
+      "Invoice Type": "Category",
+      Currency: "Due Date",
+      "Utr Number": "Payment Bank Name",
+    };
+    const layout = (row) =>
+      PAYOUT_HEADERS.flatMap((h, i) =>
+        old.includes(h) ? []
+        : added[h] ? [added[h], h].map((x) => (row ? (row[x] ?? row[i]) : x))
+        : [row ? row[i] : h],
+      );
+    const row = Object.assign(payoutRow({ "Utr Number": "UTR1" }), {
+      Category: "Goods",
+      "Due Date": "24-06-2026",
+      "Payment Bank Name": "ZERO BANK ACC",
+    });
+    const read = (headers) =>
+      readDump(
+        "payout",
+        workbook([
+          [...headers, "Vendor Site Hold Flag", "Invoice Hold Flag"],
+          [...layout(row), "N", "Y"],
+        ]),
+      ).rows[0];
+    expect(read(layout())).toMatchObject({
+      Category: "Goods",
+      InvoiceType: "STANDARD",
+      DueDate: "2026-06-24",
+      PaymentBankName: "ZERO BANK ACC",
+      UtrNumber: "UTR1",
+      InvoiceHoldFlag: "Y",
+      PaymentAmount: 7000.15,
+    });
+    // A column in the wrong place is still refused.
+    expect(rejection(() => read(layout().toReversed()))).toMatch(/headings/);
+  });
+
   test("a payment row needs its invoice, check number and amount", () => {
     for (const column of ["Invoice Number", "Check Number", "Payment Amount"])
       expect(rejection(() => payout(payoutRow({ [column]: "" })))).toContain(
         `Row 2: ${column}`,
       );
+  });
+});
+
+describe("sales return", () => {
+  test("every line gets its return's date, number and sale bill; the Total must agree", () => {
+    const { rows, summary } = readDump("return", workbook(returnGrid()));
+    expect(rows[1]).toMatchObject({
+      ReturnDate: "2026-11-20",
+      BillNo: "SR-T/1",
+      SaleBillNo: "INV/001",
+      ItemDetails: "TEST ITEM TWO",
+      Quantity: 4,
+      Amount: 120,
+    });
+    expect(summary.periodFrom).toBe("2026-11-20");
+    const wrong = ["", "", "", "", "Total", 14, "", "", 241];
+    expect(
+      rejection(() => readDump("return", workbook(returnGrid(wrong)))),
+    ).toMatch(/Amount.*Total/);
   });
 });
 

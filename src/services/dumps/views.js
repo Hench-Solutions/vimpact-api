@@ -77,6 +77,8 @@ export const listTypes = () =>
       note: type.unavailable ?? null,
       // The browser checks a file's headings before sending it.
       headings: type.columns?.map((c) => c.heading) ?? [],
+      optional:
+        type.columns?.filter((c) => c.optional).map((c) => c.heading) ?? [],
       columns: type.columns ? viewColumns(type) : [],
     })),
   );

@@ -84,7 +84,7 @@ export function reset() {
       `CREATE TABLE ${type.table} (RowId INTEGER PRIMARY KEY AUTOINCREMENT, DumpId INTEGER NOT NULL, ExcelRow INTEGER NOT NULL, IsActive INTEGER NOT NULL DEFAULT 1, ReplacedBy INTEGER, ${type.columns.map((c) => `${c.name}${c.required ? " NOT NULL" : ""}`).join(", ")})`,
     );
   db.run(
-    "CREATE TABLE TrnInvoiceRecon (BillNo TEXT PRIMARY KEY, InvoiceDate TEXT, BusyAmount REAL, Status TEXT, IsClosed INTEGER, Result TEXT)",
+    "CREATE TABLE TrnReconReport (ReportId INTEGER PRIMARY KEY, FilesKey TEXT, DayKey TEXT, Report TEXT)",
   );
   db.run(
     "CREATE TABLE MstAppSetting (SettingKey TEXT PRIMARY KEY, SettingValue TEXT, UpdatedBy INTEGER)",
@@ -150,6 +150,10 @@ function run(sql, params = {}) {
       "CAST(julianday(date($2)) - julianday(date($1)) AS INTEGER)",
     )
     .replace(/CONVERT\(varchar\(10\), (datetime\([^()]+\)), 23\)/g, "date($1)")
+    .replace(
+      /CONVERT\(varchar\(10\), ((?:M(?:IN|AX)\()?[\w.]+\)?), 23\)/g,
+      "substr($1, 1, 10)",
+    )
     // Dates in uploaded rows are already stored as the text SQL Server would return.
     .replace(
       /CONVERT\(varchar\(\d+\), ((?:M(?:IN|AX)\()?[\w.]+\)?), (?:23|120)\)/g,

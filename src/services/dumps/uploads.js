@@ -7,7 +7,7 @@ import { bulkInsert, execute, queryFirst } from "../../db/index.js";
 import { MSG_DELETED, MSG_SAVED } from "../../utils/constants.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { recheckPasses } from "../gatePass/verify.js";
-import { forgetSavedStatuses } from "../reconciliation/report.js";
+import { prepareReport } from "../reconciliation/report.js";
 import { getStorage } from "../storage/index.js";
 import {
   DumpFileError,
@@ -146,7 +146,8 @@ function insertRows(type, id, rows) {
     rows.map((row) => [
       id,
       row.ExcelRow,
-      ...type.columns.map((c) => row[c.name]),
+      // A column this version of the report does not have is saved blank.
+      ...type.columns.map((c) => row[c.name] ?? null),
     ]),
   );
 }
@@ -212,9 +213,11 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
   return !!result?.Changed;
 }
 
-/** The bank, IRN and payment files, which a saved reconciliation status rests on. */
+/** The files the reconciliation is worked out from. */
 const feedsReconciliation = (type) =>
-  ["bank", "grn", "payout"].some((key) => type === readyType(key));
+  ["bank", "grn", "payout", "invoice", "return"].some(
+    (key) => type === readyType(key),
+  );
 
 /** Reads the stored file and saves all of its rows, or none of them. */
 async function processDump(dump, attempt) {
@@ -244,8 +247,7 @@ async function processDump(dump, attempt) {
       if (await findDump(dump.DumpId)) await fail(dump, attempt, SAVE_BROKE);
       else await clearRows(type, dump.DumpId); // deleted while saving
     } else {
-      // Even rows that only add, like a later debit note, can change a closed invoice.
-      if (feedsReconciliation(type)) await forgetSavedStatuses();
+      if (feedsReconciliation(type)) await prepareReport();
       if (type === readyType("purchase")) await recheckPasses();
     }
   } catch (err) {
@@ -332,7 +334,6 @@ export async function deleteDump(userId, value) {
   if (!changed?.Changed) return refused(NOT_FOUND);
   // Saved rows stay with their hidden upload; half-saved ones are not kept.
   if (dump.Status !== "completed") await clearRows(type, dump.DumpId);
-  else if (feedsReconciliation(type)) await forgetSavedStatuses();
   else if (type === readyType("purchase")) await recheckPasses();
   return succeeded(null, MSG_DELETED);
 }

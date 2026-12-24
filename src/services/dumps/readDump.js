@@ -162,9 +162,9 @@ function refuseUnheaded(grid, rowIndexes, columns) {
     );
 }
 
-/** The index of the heading row, after checking every heading in order. */
-function findHeadings(grid, columns) {
-  const wanted = columns.map((c) => tidy(c.heading));
+/** The heading row's index and the columns this file has, after checking every heading in order. */
+function findHeadings(grid, all) {
+  const wanted = all.map((c) => tidy(c.heading));
   const index = grid.slice(0, HEADING_SEARCH).findIndex((row) => {
     const cells = new Set(row.map(tidy));
     return wanted.filter((w) => cells.has(w)).length > wanted.length / 2;
@@ -172,9 +172,13 @@ function findHeadings(grid, columns) {
   if (index === -1)
     throw new DumpFileError(
       "The headings for this file type were not found on the first sheet. Check the chosen type.",
-      [`Expected: ${columns.map((c) => c.heading).join(" | ")}`],
+      [`Expected: ${all.map((c) => c.heading).join(" | ")}`],
     );
   const cells = grid[index].map((c) => String(c).trim());
+  const present = new Set(cells.map(tidy));
+  const columns = all.filter(
+    (c) => !c.optional || present.has(tidy(c.heading)),
+  );
   let width = cells.length;
   while (width && !cells[width - 1]) width--;
   const details = [];
@@ -193,7 +197,7 @@ function findHeadings(grid, columns) {
       "The headings do not match this file type.",
       details.slice(0, MAX_DETAILS),
     );
-  return index;
+  return { headingRow: index, columns };
 }
 
 /** Converts the cells of the given sheet rows; every problem names its row. */
@@ -235,12 +239,12 @@ export function readDump(typeKey, bytes, { maxRows = MAX_ROWS } = {}) {
   const type = readyType(typeKey);
   if (!type) throw new DumpFileError("This file type is not supported yet.");
   const grid = firstSheet(bytes);
-  const headingRow = findHeadings(grid, type.columns);
+  const { headingRow, columns } = findHeadings(grid, type.columns);
 
   const statement = typeKey === "bank" ? readStatement(grid, headingRow) : null;
   const invoices =
     type.vouchers ?
-      readInvoices(grid, headingRow, type.columns, type.vouchers)
+      readInvoices(grid, headingRow, columns, type.vouchers)
     : null;
   const indexes =
     (statement ?? invoices)?.rowIndexes ??
@@ -248,11 +252,11 @@ export function readDump(typeKey, bytes, { maxRows = MAX_ROWS } = {}) {
   if (!indexes.length)
     throw new DumpFileError("There are no rows below the headings.");
   if (indexes.length > maxRows) throw tooManyRows(indexes.length, maxRows);
-  refuseUnheaded(grid, indexes, type.columns);
+  refuseUnheaded(grid, indexes, columns);
 
-  const rows = convert(grid, indexes, type.columns);
+  const rows = convert(grid, indexes, columns);
   if (invoices)
-    checkInvoiceTotals(rows, invoices, type.columns, type.vouchers.totals);
+    checkInvoiceTotals(rows, invoices, columns, type.vouchers.totals);
   return {
     rows,
     summary:

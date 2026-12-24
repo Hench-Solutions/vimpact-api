@@ -1,3 +1,5 @@
+import { gunzipSync, gzipSync } from "node:zlib";
+
 import {
   afterAll,
   beforeAll,
@@ -8,13 +10,12 @@ import {
   test,
 } from "bun:test";
 
-import { reconcile } from "../src/services/reconciliation/build.js";
+import { mainParty, reconcile } from "../src/services/reconciliation/build.js";
 import * as db from "./fakeDb.js";
 import { call } from "./fakeDb.js";
 
 // After fakeDb has swapped in the test environment.
-const { isClosed, summary } =
-  await import("../src/services/reconciliation/report.js");
+const { summary } = await import("../src/services/reconciliation/report.js");
 
 const invoice = (n, over) => ({
   BillNo: `VIJ/${n}/2026-27`,
@@ -61,7 +62,7 @@ const run = (data) =>
     bank: [],
     today: "2026-11-20",
     ...data,
-  }).rows;
+  });
 
 describe("reconciliation rules", () => {
   test("fully paid follows the bank's rewritten references and debit notes", () => {
@@ -80,11 +81,15 @@ describe("reconciliation rules", () => {
       bank: [credit("HSBCN30604016225", 1074), credit("DEUTH02628139172", 95)],
     });
     expect(row).toMatchObject({
-      Status: "Fully paid",
+      Status: "Fully paid (UTR Received)",
       AmountWithGst: 1180,
       RejectionReason: null,
       Settled: 1179,
-      BankCharges: 10,
+      ReportCharges: 10,
+      Tds: 1,
+      NetPayable: 1169,
+      Paid: 1169,
+      Outstanding: 0,
       BankAmount: 1169,
       BankDates: "10-11-2026",
       DebitNoteCount: 1,
@@ -93,47 +98,139 @@ describe("reconciliation rules", () => {
     });
   });
 
-  test("paid but for up to 11% held back is fully paid; more is partly paid", () => {
-    const status = (amount) =>
-      run({
-        invoices: [invoice(1)],
-        irns: [irn(1)],
-        payments: [pay(1, amount, "HSBCN52026111004016225")],
-        bank: [credit("HSBCN30604016225", amount - 5)],
-      })[0].Status;
-    // Owed 1179 (1180 less 1 TDS): 11% is 129.69.
-    expect(status(1050)).toBe("Fully paid"); // 129 held
-    expect(status(1049)).toBe("Partly paid"); // 130 held
-  });
-
-  test("a row with money still held back is not closed for good", () => {
+  test("what Flipkart holds back is the hair cut, and partly paid", () => {
     const [row] = run({
       invoices: [invoice(1)],
       irns: [irn(1)],
-      payments: [pay(1, 1100, "HSBCN52026111004016225")],
-      bank: [credit("HSBCN30604016225", 1095)],
+      payments: [pay(1, 1061, "HSBCN52026111004016225")],
+      bank: [credit("HSBCN30604016225", 1056)],
     });
-    expect([row.Status, row.Balance]).toEqual(["Fully paid", 79]);
-    expect(isClosed(row)).toBe(false);
+    // Owed 1180 less 1 TDS; 118 is held and 5 went in bank charges.
+    expect(row).toMatchObject({
+      Status: "Partly paid (UTR Received)",
+      HairCut: 118,
+      Charges: 5,
+      NetPayable: 1056,
+      Paid: 1056,
+      Outstanding: 0,
+      ToReceive: 118,
+    });
   });
 
-  test("a paid invoice adds only what reached the bank; an unpaid one its invoice", () => {
-    const row = (Status, Settled, BankAmount) => ({
-      Status,
-      Settled,
-      BankAmount,
-      AmountWithGst: 118,
+  test("a rupee of rounding is not a hair cut", () => {
+    const [row] = run({
+      invoices: [invoice(1)],
+      payments: [pay(1, 1178, "HSBCN52026111004016225")],
+      bank: [credit("HSBCN30604016225", 1173)],
     });
+    expect([row.Status, row.HairCut, row.Outstanding]).toEqual([
+      "Fully paid (UTR Received)",
+      null,
+      1,
+    ]);
+  });
+
+  test("the summary adds each status up, in the client's order", () => {
+    const list = run({
+      invoices: [
+        invoice(1),
+        invoice(2, { Party: "OTHER LTD" }),
+        invoice(3, { InvoiceDate: "2026-11-15" }),
+        invoice(4, { InvoiceDate: "2026-11-15" }),
+      ],
+      payments: [pay(1, 1179, "UTR00000001")],
+      bank: [credit("X00000001", 1174)],
+    });
+    const found = summary(list);
     expect(
-      summary([
-        row("Fully paid", 105, 100),
-        row("Paid, not in bank", 105, null),
-        row("Awaiting IRN", null, null),
-      ]).map((s) => [s.status, s.amount]),
+      found.map((s) => [s.status, s.count, s.AmountWithGst, s.Paid]),
     ).toEqual([
-      ["Fully paid", 100],
-      ["Paid, not in bank", 0],
-      ["Awaiting IRN", 118],
+      ["Awaiting IRN", 2, 2360, 0],
+      ["Fully paid (UTR Received)", 1, 1180, 1174],
+      ["Not a Flipkart invoice", 1, 1180, 0],
+    ]);
+    expect(found[1]).toMatchObject({ Tds: 1, Charges: 5, Outstanding: 0 });
+  });
+
+  test("a return lowers the net invoice; one on a paid invoice is noted", () => {
+    const back = (bill, no, Quantity, Amount) => ({
+      BillNo: no,
+      SaleBillNo: bill,
+      ReturnDate: "2026-11-18",
+      Quantity,
+      Amount,
+    });
+    const [part, twice] = run({
+      invoices: [
+        invoice(1, { Quantity: 10 }),
+        invoice(2, { Quantity: 10, InvoiceDate: "2026-10-01" }),
+      ],
+      payments: [pay(2, 1179, "UTR00000001")],
+      bank: [credit("X00000001", 1174)],
+      returns: [
+        back("vij/1/2026-27", "SR-1", 3, 300),
+        back("VIJ/1/2026-27", "SR-1", 1, 100),
+        back("VIJ/2/2026-27", "SR-2", 10, 1000),
+        back("VIJ/2/2026-27", "SR-3", 10, 1000),
+        back("VIJ/2/2025-26", "SR-4", 10, 1000),
+      ],
+    });
+    expect(part).toMatchObject({
+      ReturnNos: "SR-1",
+      ReturnDates: "18-11-2026",
+      ReturnQty: 4,
+      ReturnType: "Returned (4 of 10 qty)",
+      ReturnWithGst: 472,
+      NetInvoice: 708,
+      ToReceive: 708,
+    });
+    expect(twice).toMatchObject({
+      Status: "Fully paid (UTR Received)",
+      ReturnNos: "SR-2, SR-3",
+      ReturnType: "2 returns (full qty)",
+      Outstanding: -2360,
+      Checks:
+        "Returned but paid: check for a debit note; Returns are more than the invoice",
+    });
+  });
+
+  test("a year Flipkart mistyped is still the same bill; last year's is not", () => {
+    for (const typed of [
+      "VIJ/1/26-27",
+      "VIJ/1/2026/27",
+      "VIJ/1/202-27",
+      "VIJ/1/2026-237",
+      "12026-27",
+    ])
+      expect(
+        run({
+          invoices: [invoice(1)],
+          irns: [irn(1, { VendorInvoiceId: typed })],
+        })[0].IrnId,
+      ).toBe("IRN1");
+    expect(
+      run({
+        invoices: [invoice(1)],
+        irns: [irn(1, { VendorInvoiceId: "VIJ/1/25-26" })],
+      })[0].IrnId,
+    ).toBe("No IRN yet");
+  });
+
+  test("a party's locations share one main name", () => {
+    expect(
+      [
+        "FLIPKART INDIA PRIVATE  LTD.(KOLKATA)",
+        "Flipkart India Private Limited (Nadiad)",
+        "Max Hyper Market India Private Limited",
+        "MAX HYPERMARKET IND PVT LTD(HR)",
+        "OTHER LTD (PUNE)",
+      ].map(mainParty),
+    ).toEqual([
+      "Flipkart",
+      "Flipkart",
+      "Max Hypermarket",
+      "Max Hypermarket",
+      "OTHER LTD",
     ]);
   });
 
@@ -145,7 +242,7 @@ describe("reconciliation rules", () => {
       bank: [credit("X00000001", 5000)],
     });
     expect([row.Status, row.BankAmount, row.BankDates, row.Checks]).toEqual([
-      "Fully paid",
+      "Fully paid (UTR Received)",
       1174,
       "10-11-2026",
       "UTR00000001 is in bank with a larger amount (5000)",
@@ -165,7 +262,6 @@ describe("reconciliation rules", () => {
         bank,
       });
       expect([row.Status, row.BankAmount]).toEqual(["Paid, not in bank", null]);
-      expect(isClosed(row)).toBe(false);
     }
   });
 
@@ -173,14 +269,77 @@ describe("reconciliation rules", () => {
     const rows = run({
       invoices: [invoice(1), invoice(2)],
       payments: [pay(1, 1179, null), pay(2, 1179, null)],
-      // The bank took 12 on 2348: within 1%.
+      // The payment partner kept 12 of the 2348: half from each.
       bank: [credit("SCBLH1", 2336)],
     });
-    expect([rows[0].Status, rows[0].BankAmount]).toEqual(["Fully paid", 1174]);
-    expect(rows[1].Status).toBe("Fully paid");
-    expect(rows[0].Checks).toBe(
-      "1179 paid with no UTR; probable bank match (by amount only)",
-    );
+    for (const row of rows)
+      expect(row).toMatchObject({
+        Status: "Fully paid (UTR Awaited)",
+        BankAmount: 1174,
+        Financing: 6,
+        Charges: 11,
+        Paid: 1168,
+        PaidNoUtr: 1174,
+        Outstanding: 0,
+        Checks: "1179 paid with no UTR: probable bank match (by amount only)",
+      });
+  });
+
+  test("a payment with neither a UTR nor a date is just not seen in the bank", () => {
+    const payments = [
+      pay(1, 1179, null, { CheckNumber: "C1", PaymentDate: null }),
+      pay(2, 1179, null, { CheckNumber: "C2" }),
+    ];
+    for (const lines of [payments, payments.toReversed()]) {
+      const rows = run({
+        invoices: [invoice(1), invoice(2)],
+        payments: lines,
+        bank: [credit("SCBLH1", 1174)],
+      });
+      expect(rows.map((r) => r.Status)).toEqual([
+        "Paid, not in bank",
+        "Fully paid (UTR Awaited)",
+      ]);
+      expect(rows[0].Checks).toBe("1179 paid with no UTR: not seen in bank");
+    }
+  });
+
+  test("payments with no UTR take what a UTR leaves of the same credit", () => {
+    const rows = run({
+      invoices: [invoice(1), invoice(2)],
+      payments: [pay(1, 1179, "UTR00000001"), pay(2, 1179, null)],
+      bank: [credit("X00000001", 2342)],
+    });
+    expect(rows.map((r) => [r.Status, r.Financing, r.Paid])).toEqual([
+      ["Fully paid (UTR Received)", null, 1174],
+      ["Fully paid (UTR Awaited)", 6, 1168],
+    ]);
+    expect(rows[0].Checks).toBe(""); // the larger credit is explained
+  });
+
+  test("each UTR the bank renamed is found by its own amount first", () => {
+    const rows = run({
+      invoices: [invoice(1), invoice(2)],
+      payments: [pay(1, 505, "MHCB1"), pay(2, 305, "MHCB2")],
+      bank: [credit("RT1", 300), credit("RT2", 500)],
+    });
+    expect(rows.map((r) => r.BankRefs)).toEqual(["RT2", "RT1"]);
+  });
+
+  test("a debit note taken off a UTR lowers what it should have brought in", () => {
+    const [row] = run({
+      invoices: [invoice(1)],
+      payments: [
+        pay(1, 1179, "UTR00000001"),
+        pay(9, -100, "UTR00000001", {
+          InvoiceType: "CREDIT",
+          InvoiceNumber: "20261105-29-RDN-ERP9",
+          BankCharges: 0,
+        }),
+      ],
+      bank: [credit("X00000001", 1074)],
+    });
+    expect(row.Checks).toBe("");
   });
 
   test("fully paid while no more than 11% of the amount due is missing from the bank", () => {
@@ -195,7 +354,7 @@ describe("reconciliation rules", () => {
         bank: [credit("X00000001", first - 5)],
       })[0].Status;
     // Owed 1179: 11% is 129.69.
-    expect(status(1050, 129)).toBe("Fully paid");
+    expect(status(1050, 129)).toBe("Fully paid (UTR Received)");
     expect(status(1049, 130)).toBe("Paid, not in bank");
   });
 
@@ -239,11 +398,12 @@ describe("reconciliation rules", () => {
       bank: [credit("X00000001", 995)],
     });
     expect(row).toMatchObject({
-      Status: "Fully paid",
+      Status: "Fully paid (UTR Received)",
       Settled: 1179,
       SetOff: 179,
-      Balance: 0,
-      NetBalance: -179,
+      NetPayable: 995,
+      Paid: 995,
+      Outstanding: 0,
       BankAmount: 995,
       Checks: "",
     });
@@ -268,7 +428,7 @@ describe("reconciliation rules", () => {
       });
       expect(row.BankAmount).toBeNull();
       expect(row.Checks).toBe(check);
-      expect(row.Balance).toBe(1074);
+      expect([row.Paid, row.ToReceive]).toEqual([0, 1174]);
     }
   });
 
@@ -277,12 +437,11 @@ describe("reconciliation rules", () => {
       invoices: [invoice(3), invoice(1, { Amount: 500 })],
       irns: [irn(3, { VendorInvoiceId: "VIJ/3/2025-26" }), irn(1)],
     });
-    expect([old.IrnId, old.Checks]).toEqual([null, ""]);
+    expect([old.IrnId, old.Checks]).toEqual(["No IRN yet", ""]);
     expect(late.Checks).toBe("Payment missing");
   });
 
-  test("a wait turns into pending or due after 7 days", () => {
-    // Today is 2026-11-20. Past 12 days it is still only "IRN Pending".
+  test("a wait turns into pending after 12 days, or due after 7", () => {
     const rows = run({
       invoices: [
         invoice(1, { InvoiceDate: "2026-11-13" }),
@@ -300,8 +459,8 @@ describe("reconciliation rules", () => {
     });
     expect(rows.map((r) => r.Status)).toEqual([
       "Awaiting IRN",
-      "IRN Pending",
-      "IRN Pending",
+      "Awaiting IRN",
+      "Awaiting IRN",
       "IRN Pending",
       "Awaiting payment",
       "Payment Due",
@@ -355,13 +514,11 @@ describe("reconciliation rules", () => {
     });
     expect(rows.map((r) => r.Status)).toEqual([
       "Awaiting payment",
-      "Awaiting payment",
+      "Awaiting IRN", // a receipt still under way, however old
       "Awaiting payment",
       "Awaiting IRN",
       "IRN Pending",
     ]);
-    // A receipt still under way waits for payment too; Checks says where it is.
-    expect(rows[1].Checks).toContain("IRN report says Pending Reconciliation");
     expect(rows[2].IrnId).toBe("IRN3");
     expect(rows[2].Checks).toContain("IRN report has it as VIJ/3/2025-27");
   });
@@ -379,10 +536,11 @@ describe("the working behind a status", () => {
       ],
       bank: [credit("HSBCN30604016225", 1074)],
       working: true,
-    }).rows;
+    });
     const w = row.Working;
-    expect([w.due, w.settled, w.balance]).toEqual([1179, 1129, 50]);
-    expect(row.Status).toBe("Fully paid"); // only 100 of 1179 is not in the bank
+    // 50 is held back and 50 is not in the bank.
+    expect(row.Status).toBe("Partly paid (UTR Received)");
+    expect([row.HairCut, row.ToReceive]).toEqual([50, 95]);
     expect(w.payments.map((p) => [p.kind, p.bank.result])).toEqual([
       ["Cash", "Matched"],
       ["Cash", "Not found in the bank statement"],
@@ -400,7 +558,7 @@ describe("the working behind a status", () => {
       irns: [],
       payments: [],
       bank: [],
-    }).rows;
+    });
     expect(row.Working).toBeUndefined();
   });
 });
@@ -427,13 +585,17 @@ describe("POST /Report/reconciliation", () => {
         .join(", ")})`,
       Object.values(values),
     );
+  // 100 without GST is 118 with it.
   const bill = (n, amount, day = "2026-11-01") =>
     insert("TrnDumpInvoiceRow", dump("invoice"), {
       InvoiceDate: day,
       BillNo: `VIJ/${n}/2026-27`,
       Particulars: n === 2 ? "OTHER LTD" : "FLIPKART",
       ItemDetails: "x",
-      AmountWithGst: amount,
+      Amount: amount,
+      Quantity: 10,
+      DocketNo: `D${n}`,
+      Transporter: "V EXPRESS",
     });
   const paid = (n) =>
     insert("TrnDumpPayoutRow", dump("payout"), {
@@ -460,7 +622,7 @@ describe("POST /Report/reconciliation", () => {
     const empty = await ask({});
     expect([empty.status, empty.message]).toEqual([
       422,
-      "Choose a date range, a status or some text to search.",
+      "Choose a date range, a party, a status or some text to search.",
     ]);
     const some = await ask({ from: "2026-11-01" });
     expect([some.status, some.obj.rows]).toEqual([200, []]);
@@ -468,7 +630,7 @@ describe("POST /Report/reconciliation", () => {
       expect((await ask({ from: "2026-11-01" }, as)).status).toBe(403);
   });
 
-  test("filters, counts by status, and keeps a closed invoice's status", async () => {
+  test("filters, counts by status, and keeps what is worked out", async () => {
     bill(1, 100);
     bill(2, 100);
     bill(3, 100, "2026-12-01");
@@ -476,73 +638,204 @@ describe("POST /Report/reconciliation", () => {
     deposit(1);
     const first = (await ask({ from: "2026-11-01", to: "2026-11-30" })).obj;
     expect(first.rows.map((r) => [r.BillNo, r.Status, r.SNo])).toEqual([
-      ["VIJ/1/2026-27", "Fully paid", 1],
-      ["VIJ/2/2026-27", "Awaiting IRN", 2],
-    ]);
-    const kept = db.db
-      .query(
-        "SELECT BillNo, Status, IsClosed FROM TrnInvoiceRecon ORDER BY BillNo",
-      )
-      .all();
-    expect(kept).toEqual([
-      { BillNo: "VIJ/1/2026-27", Status: "Fully paid", IsClosed: 1 },
-      { BillNo: "VIJ/2/2026-27", Status: "Awaiting IRN", IsClosed: 0 },
+      ["VIJ/1/2026-27", "Fully paid (UTR Received)", 1],
+      ["VIJ/2/2026-27", "Not a Flipkart invoice", 2],
     ]);
 
-    // The closed invoice is not worked out again: its payment may go, its row stays.
+    // Same files, same day: the stored report is used, no document is read.
     db.db.run("DELETE FROM TrnDumpPayoutRow");
     const again = (await ask({ search: "flipkart", from: "2026-11-01" })).obj;
     expect(again.rows.map((r) => [r.BillNo, r.Status])).toEqual([
-      ["VIJ/1/2026-27", "Fully paid"],
+      ["VIJ/1/2026-27", "Fully paid (UTR Received)"],
       ["VIJ/3/2026-27", "Awaiting IRN"],
     ]);
-    expect(again.counts).toEqual([
-      { status: "Fully paid", count: 1, amount: 118 },
-      { status: "Awaiting IRN", count: 1, amount: 118 },
+    expect(again.counts.map((c) => [c.status, c.count, c.ToReceive])).toEqual([
+      ["Awaiting IRN", 1, 118],
+      ["Fully paid (UTR Received)", 1, 0],
     ]);
+    expect(again.rows[0]).toMatchObject({
+      DocketNo: "D1",
+      Transporter: "V EXPRESS",
+    });
     const only = (await ask({ status: "Awaiting IRN", search: "flipkart" }))
       .obj;
     expect(only.rows).toHaveLength(1);
     expect(only.counts).toHaveLength(2);
-
-    // A changed amount means a different invoice: worked out again.
-    db.db.run(
-      "UPDATE TrnDumpInvoiceRow SET AmountWithGst = 200 WHERE BillNo = 'VIJ/1/2026-27'",
-    );
-    const changed = (await ask({ from: "2026-11-01", to: "2026-11-01" })).obj;
-    expect(changed.rows[0].Status).toBe("Awaiting IRN");
   });
 
-  test("deleting or correcting a payment file clears the saved statuses", async () => {
+  test("a party chosen from the list narrows the report and its summary", async () => {
     bill(1, 100);
-    const payout = dump("payout");
-    insert("TrnDumpPayoutRow", payout, {
-      InvoiceNumber: "20261101-29-VIJ/1/2026-27",
-      CheckNumber: "C1",
-      InvoiceType: "STANDARD",
-      InvoiceAmount: 118,
-      TdsAmount: 0,
-      PaymentAmount: 118,
-      PaymentDate: "2026-11-10",
-      UtrNumber: "UTR00000001",
-      BankCharges: 0,
+    bill(2, 100);
+    const parties = (as) => call("/Report/parties", { as });
+    expect((await parties(1)).obj).toEqual(["Flipkart", "OTHER LTD"]);
+    expect((await parties(2)).status).toBe(403);
+    const { rows, counts } = (await ask({ party: "Flipkart" })).obj;
+    expect(rows.map((r) => r.BillNo)).toEqual(["VIJ/1/2026-27"]);
+    expect(counts).toHaveLength(1);
+  });
+
+  test("a return in its own file is taken off; its SR- line in the sales file is not counted", async () => {
+    bill(1, 100);
+    insert("TrnDumpInvoiceRow", dump("invoice"), {
+      InvoiceDate: "2026-11-03",
+      BillNo: "SR-VIJ/1/26-27",
+      Particulars: "FLIPKART",
+      ItemDetails: "x",
+      Amount: -40,
     });
+    insert("TrnDumpReturnRow", dump("return"), {
+      ReturnDate: "2026-11-03",
+      BillNo: "SR-VIJ/1/26-27",
+      SaleBillNo: "VIJ/1/2026-27",
+      ItemDetails: "x",
+      Quantity: 4,
+      Amount: 40,
+    });
+    const { rows } = (await ask({ from: "2026-11-01" })).obj;
+    expect(rows.map((r) => [r.BillNo, r.NetInvoice])).toEqual([
+      ["VIJ/1/2026-27", 70.8],
+    ]);
+  });
+
+  const statuses = async () =>
+    (await ask({ from: "2026-11-01" }, 9)).obj.rows.map((r) => r.Status);
+
+  /** Changes a stored row by hand: it survives only while the row is not worked out again. */
+  const mark = (n) => {
+    const { Report } = db.db.query("SELECT Report FROM TrnReconReport").get();
+    const report = JSON.parse(gunzipSync(Buffer.from(Report, "base64")));
+    report.rows.find((r) => r.BillNo === `VIJ/${n}/2026-27`).Warehouse = "kept";
+    db.db.run("UPDATE TrnReconReport SET Report = ?", [
+      gzipSync(JSON.stringify(report)).toString("base64"),
+    ]);
+  };
+  const kept = async () =>
+    (await ask({ from: "2026-11-01" })).obj.rows
+      .filter((r) => r.Warehouse === "kept")
+      .map((r) => r.BillNo);
+
+  test("a new file or day leaves fully paid invoices as stored and works out the rest", async () => {
+    for (const n of [1, 3, 4]) bill(n, 100);
+    for (const n of [1, 4]) {
+      paid(n);
+      deposit(n);
+    }
+    expect(await statuses()).toEqual([
+      "Fully paid (UTR Received)",
+      "Awaiting IRN",
+      "Fully paid (UTR Received)",
+    ]);
+    for (const n of [1, 3, 4]) mark(n);
+    // The same payment sent again in a newer file, and the waiting one paid.
+    db.db.run(
+      "UPDATE TrnDumpPayoutRow SET IsActive = 0 WHERE InvoiceNumber LIKE '%VIJ/1/%'",
+    );
+    paid(1);
+    paid(3);
+    deposit(3);
+    expect(await kept()).toEqual(["VIJ/1/2026-27", "VIJ/4/2026-27"]);
+    expect((await statuses())[1]).toBe("Fully paid (UTR Received)");
+    setSystemTime(new Date("2026-11-20T06:00:00Z"));
+    try {
+      expect(await kept()).toEqual(["VIJ/1/2026-27", "VIJ/4/2026-27"]);
+    } finally {
+      setSystemTime(new Date("2026-11-05T06:00:00Z"));
+    }
+    const { rows } = (await ask({ from: "2026-11-01" })).obj;
+    expect(rows[0]).not.toHaveProperty("Print");
+  });
+
+  test("a fully paid invoice is worked out again when its own data changes, and only that one", async () => {
+    const change = {
+      "sales amount": () =>
+        db.db.run(
+          "UPDATE TrnDumpInvoiceRow SET Amount = 200 WHERE BillNo = 'VIJ/1/2026-27'",
+        ),
+      payment: () =>
+        db.db.run(
+          "UPDATE TrnDumpPayoutRow SET PaymentAmount = 60 WHERE CheckNumber = 'C1'",
+        ),
+      "bank line": () =>
+        db.db.run("DELETE FROM TrnDumpBankRow WHERE RefNo = 'UTR00000001'"),
+      "debit note": () =>
+        insert("TrnDumpPayoutRow", dump("payout"), {
+          InvoiceNumber: "DN-ERP1",
+          CheckNumber: "C9",
+          InvoiceType: "CREDIT",
+          InvoiceAmount: -20,
+          PaymentAmount: 0,
+        }),
+      IRN: () =>
+        insert("TrnDumpGrnRow", dump("grn"), {
+          IrnId: "IRN1",
+          IrnStatus: "Completed",
+          VendorInvoiceId: "VIJ/1/2026-27",
+          InvoiceId: "ERP1",
+          IrnCreatedAt: "2026-11-02",
+        }),
+    };
+    for (const [name, run] of Object.entries(change)) {
+      db.reset();
+      for (const n of [1, 4]) {
+        bill(n, 100);
+        paid(n);
+        deposit(n);
+      }
+      db.db.run(
+        "UPDATE TrnDumpPayoutRow SET ErpId = 'ERP1' WHERE CheckNumber = 'C1'",
+      );
+      await statuses();
+      mark(1);
+      mark(4);
+      run();
+      dump("bank"); // the change came with an upload
+      expect([name, await kept()]).toEqual([name, ["VIJ/4/2026-27"]]);
+    }
+  });
+
+  test("a late return changes even a fully paid invoice", async () => {
+    bill(1, 100);
+    paid(1);
     deposit(1);
-    const status = async () =>
-      (await ask({ from: "2026-11-01" }, 9)).obj.rows[0].Status;
-    expect(await status()).toBe("Fully paid");
-    expect(
-      db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n,
-    ).toBe(1);
+    const row = async () => (await ask({ from: "2026-11-01" })).obj.rows[0];
+    expect((await row()).ReturnNos).toBeNull();
+    insert("TrnDumpReturnRow", dump("return"), {
+      ReturnDate: "2026-11-20",
+      BillNo: "SR-VIJ/1/26-27",
+      SaleBillNo: "VIJ/1/2026-27",
+      ItemDetails: "x",
+      Quantity: 4,
+      Amount: 40,
+    });
+    expect(await row()).toMatchObject({
+      ReturnNos: "SR-VIJ/1/26-27",
+      NetInvoice: 70.8,
+    });
+  });
+
+  test("deleting a payment file is noticed", async () => {
+    bill(1, 100);
+    paid(1);
+    deposit(1);
+    expect(await statuses()).toEqual(["Fully paid (UTR Received)"]);
+    const { DumpId } = db.db
+      .query("SELECT DumpId FROM TrnDump WHERE TypeKey = 'payout'")
+      .get();
     const gone = await call("/Dump", {
       as: 9,
-      body: { Mode: "Delete", DumpId: payout },
+      body: { Mode: "Delete", DumpId },
     });
     expect(gone.status).toBe(200);
-    expect(
-      db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n,
-    ).toBe(0);
-    expect(await status()).toBe("Awaiting IRN");
+    expect(await statuses()).toEqual(["Awaiting IRN"]);
+  });
+
+  test("a stored report that is missing or damaged is worked out again", async () => {
+    bill(1, 100);
+    expect(await statuses()).toEqual(["Awaiting IRN"]);
+    db.db.run("UPDATE TrnReconReport SET Report = 'broken'");
+    expect(await statuses()).toEqual(["Awaiting IRN"]);
+    db.db.run("DROP TABLE TrnReconReport");
+    expect(await statuses()).toEqual(["Awaiting IRN"]);
   });
 
   test("working: one invoice's sums, for the same page only", async () => {
@@ -552,7 +845,11 @@ describe("POST /Report/reconciliation", () => {
     const ask2 = (body, as = 1) =>
       call("/Report/reconciliation/working", { as, method: "POST", body });
     const ok = (await ask2({ bill: "VIJ/1/2026-27" })).obj;
-    expect(ok).toMatchObject({ status: "Fully paid", balance: 0 });
+    expect(ok).toMatchObject({
+      status: "Fully paid (UTR Received)",
+      AmountWithGst: 118,
+      Outstanding: 0,
+    });
     expect(ok.payments[0].bank.result).toBe("Matched");
     expect((await ask2({ bill: "VIJ/9/2026-27" })).status).toBe(422);
     expect((await ask2({})).status).toBe(422);
@@ -565,7 +862,7 @@ describe("POST /Report/reconciliation", () => {
         as,
         ...(body && { method: "POST", body }),
       });
-    expect((await settings()).obj).toEqual({ irnDays: 7, paymentDays: 7 });
+    expect((await settings()).obj).toEqual({ irnDays: 12, paymentDays: 7 });
     for (const bad of [
       { irnDays: 366, paymentDays: 7 },
       { irnDays: 0, paymentDays: 7 },

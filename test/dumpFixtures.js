@@ -281,6 +281,40 @@ const totalLine = (lines) => {
   ];
 };
 
+export const RETURN_HEADERS = [
+  "Date",
+  "Vch/Bill No",
+  "VIMP SALE BILL NO",
+  "Particulars",
+  "Item Details",
+  "Qty.",
+  "Unit",
+  "Price",
+  "Amount",
+];
+
+/** Laid out like BUSY's sales return list: a return's later lines are blank. */
+export const returnGrid = (
+  total = ["", "", "", "", "Total", 14, "", "", 240],
+) => [
+  ["List of Sales Return (Cr. Note) Vouchers"],
+  RETURN_HEADERS,
+  [
+    serial(2026, 11, 20),
+    "SR-T/1",
+    "INV/001",
+    "TEST PARTY ONE",
+    "TEST ITEM ONE",
+    10,
+    "PCS",
+    12,
+    120,
+  ],
+  ["", "", "", "", "TEST ITEM TWO", 4, "PCS", 30, 120],
+  [],
+  total,
+];
+
 export const PURCHASE_HEADERS = [
   "Date",
   "Vch/Bill No",

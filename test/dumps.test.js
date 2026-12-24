@@ -13,6 +13,7 @@ import {
   payoutRow,
   PURCHASE_LINES,
   purchaseGrid,
+  returnGrid,
   serial,
   workbook,
 } from "./dumpFixtures.js";
@@ -699,6 +700,7 @@ describe("searching records across uploads", () => {
       ["grn", "IRN - Flipkart", 1],
       ["payout", "VPR - Flipkart", 0],
       ["invoice", "Invoice", 1],
+      ["return", "Sales Return", 0],
       ["purchase", "Purchase Voucher", 0],
     ]);
     const invoice = res.documents[3];
@@ -806,6 +808,7 @@ describe("history and requests", () => {
       ["grn", "IRN - Flipkart", true],
       ["payout", "VPR - Flipkart", true],
       ["invoice", "Invoice", true],
+      ["return", "Sales Return", true],
       ["purchase", "Purchase Voucher", true],
     ]);
     expect(types[1].headings).toEqual(GRN_HEADERS);
@@ -970,24 +973,21 @@ describe("Label Printing and saved invoices", () => {
   });
 });
 
-describe("saved reconciliation statuses", () => {
-  const saved = () =>
-    db.db.query("SELECT COUNT(*) AS n FROM TrnInvoiceRecon").get().n;
-  beforeEach(() =>
-    db.db.run(
-      "INSERT INTO TrnInvoiceRecon VALUES ('B', '2026-11-01', 1, 'Fully paid', 1, '{}')",
-    ),
-  );
+describe("the stored reconciliation", () => {
+  const stored = () =>
+    db.db.query("SELECT FilesKey FROM TrnReconReport").get()?.FilesKey;
 
-  test("cleared by any payment file, even one that only adds rows", async () => {
-    await upload("payout", payoutFile(2));
-    expect(saved()).toBe(0);
-  });
-
-  test("an invoice file never clears them", async () => {
-    await upload("invoice", workbook(invoiceGrid()));
-    await upload("invoice", workbook(invoiceGrid(), "xls"));
-    expect(saved()).toBe(1);
+  test("is prepared again by each file it is worked out from", async () => {
+    const seen = new Set([stored()]);
+    for (const [type, bytes] of [
+      ["payout", payoutFile(2)],
+      ["return", workbook(returnGrid())],
+      ["invoice", workbook(invoiceGrid())],
+    ]) {
+      await upload(type, bytes);
+      expect(seen.has(stored())).toBe(false);
+      seen.add(stored());
+    }
   });
 });
 

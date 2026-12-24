@@ -1,149 +1,107 @@
-// Loads the current rows of the four documents for the reconciliation, and
-// keeps each invoice's status so a closed invoice is not worked out again.
+// Loads the current rows of the five documents for the reconciliation, and
+// stores the finished report so that a run only works out what can have changed.
+import { createHash } from "node:crypto";
+import { gunzipSync, gzipSync } from "node:zlib";
+
 import { execute, query, queryFirst } from "../../db/index.js";
 import { realDay, searchText } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
-import { COLUMNS, GROUPS, reconcile, todayInIndia } from "./build.js";
+import {
+  COLUMNS,
+  GROUPS,
+  mainParty,
+  reconcile,
+  todayInIndia,
+} from "./build.js";
 import { waitDays } from "./settings.js";
 
 /** Rows of uploads that count; a later upload's rows replace older ones. */
 const CURRENT =
   "IsActive = 1 AND DumpId IN (SELECT DumpId FROM dbo.TrnDump WHERE IsActive = 1 AND Status = 'completed')";
-/** Statuses in the order the summary shows them; others follow. */
+/** Invoices only: the sales file lists returns too, as SR- vouchers. */
+const NOT_RETURN = [CURRENT, "BillNo NOT LIKE 'SR-%'"];
+/** Statuses in the order the client's summary shows them; others follow. */
 const STATUS_ORDER = [
-  "Fully paid",
-  "Partly paid",
-  "Paid, not in bank",
-  "Awaiting payment",
-  "Payment Due",
   "Awaiting IRN",
   "IRN Pending",
+  "Awaiting payment",
+  "Payment Due",
+  "Partly paid (UTR Received)",
+  "Partly paid (UTR Awaited)",
+  "Paid, not in bank",
+  "Fully paid (UTR Awaited)",
+  "Fully paid (UTR Received)",
+  "Not a Flipkart invoice",
 ];
-/** Invoices saved per statement: six values each, and SQL Server allows 2,100. */
-const SAVE_CHUNK = 100;
+/** The columns the summary adds up for each status. */
+const SUMMED = [
+  "AmountWithGst",
+  "ReturnWithGst",
+  "NetInvoice",
+  "HairCut",
+  "Charges",
+  "Tds",
+  "SetOff",
+  "NetPayable",
+  "Paid",
+  "Outstanding",
+  "ToReceive",
+  "PaidNoUtr",
+];
+/** The uploads a stored report was worked out from. */
+const FILE_TYPES = ["bank", "grn", "invoice", "payout", "return"];
+/** A new version of the code may reconcile differently, so it never reuses an older one's report. */
+const CODE_VERSION =
+  process.env.VERCEL_GIT_COMMIT_SHA || `started ${Date.now()}`;
 
 const rows = async (sql, params) => (await query(sql, params)).recordset || [];
 
-/** Fully paid, every payment seen in the bank and nothing held back: nothing left to follow. */
-export const isClosed = (row) =>
-  row.Status === "Fully paid" && row.Checks === "" && row.Balance <= 1;
-
 const cents = (amount) => Math.round(Number(amount) * 100);
 
-/** Closed invoices saved earlier, if still the same invoice. */
-async function savedClosed(invoices, params, where) {
-  const saved = new Map();
-  try {
-    const found = await rows(
-      `SELECT BillNo, CONVERT(varchar(10), InvoiceDate, 23) AS InvoiceDate,
-         BusyAmount, Result
-       FROM dbo.TrnInvoiceRecon WHERE IsClosed = 1 AND ${where}`,
-      params,
-    );
-    const bySaved = new Map(found.map((r) => [r.BillNo, r]));
-    for (const invoice of invoices) {
-      const row = bySaved.get(invoice.BillNo);
-      if (
-        row?.InvoiceDate === invoice.InvoiceDate &&
-        cents(row.BusyAmount) === cents(invoice.Amount)
-      )
-        saved.set(invoice.BillNo, JSON.parse(row.Result));
-    }
-  } catch (err) {
-    // Without the table (not created yet) every invoice is worked out.
-    console.error("Saved reconciliation statuses unavailable:", err.message);
-  }
-  return saved;
-}
-
-/** Remembers each invoice's status; only closed ones keep their whole row. */
-async function saveStatuses(fresh) {
-  try {
-    for (let start = 0; start < fresh.length; start += SAVE_CHUNK) {
-      const chunk = fresh.slice(start, start + SAVE_CHUNK);
-      const params = {};
-      const values = chunk.map((row, i) => {
-        const closed = isClosed(row);
-        Object.assign(params, {
-          [`b${i}`]: row.BillNo,
-          [`d${i}`]: row.InvoiceDate,
-          [`a${i}`]: row.BusyAmount,
-          [`s${i}`]: row.Status,
-          [`c${i}`]: closed ? 1 : 0,
-          [`r${i}`]: closed ? JSON.stringify(row) : null,
-        });
-        return `(@b${i}, @d${i}, @a${i}, @s${i}, @c${i}, @r${i})`;
-      });
-      await execute(
-        `SET XACT_ABORT ON; BEGIN TRAN;
-         DELETE FROM dbo.TrnInvoiceRecon WHERE BillNo IN (${chunk.map((_, i) => `@b${i}`).join(", ")});
-         INSERT INTO dbo.TrnInvoiceRecon (BillNo, InvoiceDate, BusyAmount, Status, IsClosed, Result)
-         VALUES ${values.join(", ")};
-         COMMIT`,
-        params,
-      );
-    }
-  } catch (err) {
-    // The report is still right; the status is saved on a later run.
-    console.error("Reconciliation statuses not saved:", err.message);
-  }
-}
-
-/**
- * Forget the saved statuses, after a file they were worked out from changed
- * or went: the next report works every invoice out again.
- */
-export async function forgetSavedStatuses() {
-  try {
-    await execute("DELETE FROM dbo.TrnInvoiceRecon");
-  } catch (err) {
-    console.error("Saved reconciliation statuses not cleared:", err.message);
-  }
-}
-
-/** Status names with their counts and amounts, the usual ones first: what reached the bank for paid invoices, else the invoice with GST. */
+/** Each status with its number of invoices and its sums, in the client's order. */
 export function summary(list) {
-  const counts = new Map();
+  const totals = new Map();
   for (const row of list) {
-    const [count, amount] = counts.get(row.Status) ?? [0, 0];
-    counts.set(row.Status, [
-      count + 1,
-      amount +
-        cents(row.Settled == null ? row.AmountWithGst : (row.BankAmount ?? 0)),
-    ]);
+    if (!totals.has(row.Status))
+      totals.set(row.Status, [0, ...SUMMED.map(() => 0)]);
+    const total = totals.get(row.Status);
+    total[0] += 1;
+    SUMMED.forEach((name, i) => (total[i + 1] += cents(row[name] ?? 0)));
   }
   const rank = (status) => {
     const i = STATUS_ORDER.indexOf(status);
     return i === -1 ? STATUS_ORDER.length : i;
   };
-  return [...counts]
+  return [...totals]
     .sort((a, b) => rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]))
-    .map(([status, [count, amount]]) => ({
+    .map(([status, [count, ...sums]]) => ({
       status,
       count,
-      amount: amount / 100,
+      ...Object.fromEntries(SUMMED.map((name, i) => [name, sums[i] / 100])),
     }));
 }
 
-/** One row per bill; the report's "BUSY amount" is the sheet's AMT WITH GST column, which holds no GST. */
+/** One row per bill. Sales returns are their own document, so their SR- lines here are left out. */
 const loadInvoices = (where, params) =>
   rows(
     `SELECT BillNo, CONVERT(varchar(10), MIN(InvoiceDate), 23) AS InvoiceDate,
-       MIN(Particulars) AS Party, SUM(AmountWithGst) AS Amount
+       MIN(Particulars) AS Party, MIN(PoNumber) AS PoNumber,
+       MIN(DocketNo) AS DocketNo, MIN(Transporter) AS Transporter,
+       SUM(Quantity) AS Quantity, SUM(Amount) AS Amount
      FROM dbo.TrnDumpInvoiceRow WHERE ${where.join(" AND ")}
      GROUP BY BillNo ORDER BY MIN(InvoiceDate), BillNo`,
     params,
   );
 
-/** The current IRN, payment and bank rows. */
+/** The current IRN, payment, bank and sales return rows. */
 async function loadDocuments() {
   // Deposits are shared between invoices, so every payment and credit is read.
   // shortcut: all current rows are read; limit by period when a year of files makes it slow.
-  const [irns, payments, bank] = await Promise.all([
+  const [irns, payments, bank, returns] = await Promise.all([
     rows(
       `SELECT IrnId, IrnStatus, VendorInvoiceId, InvoiceId,
          CONVERT(varchar(10), IrnCreatedAt, 23) AS IrnDate, InvoiceQuantity,
-         ReceivedQuantity, RejectedQuantity, RejectionReason, InvoiceAmount
+         ReceivedQuantity, RejectedQuantity, RejectionReason, InvoiceAmount, WarehouseName
        FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
     ),
     rows(
@@ -156,8 +114,141 @@ async function loadDocuments() {
       `SELECT CONVERT(varchar(10), TxnDate, 23) AS TxnDate, RefNo, Deposit
        FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0`,
     ),
+    rows(
+      `SELECT BillNo, SaleBillNo, Quantity, Amount,
+         CONVERT(varchar(10), ReturnDate, 23) AS ReturnDate
+       FROM dbo.TrnDumpReturnRow WHERE ${CURRENT} ORDER BY ReturnDate, RowId`,
+    ),
   ]);
-  return { irns, payments, bank };
+  return { irns, payments, bank, returns };
+}
+
+/** The last day the IRN report and the bank statement reach. */
+async function filesUpTo() {
+  const [irn, bank] = await Promise.all([
+    queryFirst(
+      `SELECT CONVERT(varchar(10), MAX(IrnCreatedAt), 23) AS Day
+       FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
+    ),
+    queryFirst(
+      `SELECT CONVERT(varchar(10), MAX(TxnDate), 23) AS Day
+       FROM dbo.TrnDumpBankRow WHERE ${CURRENT}`,
+    ),
+  ]);
+  return { asOf: irn?.Day ?? null, bankUpTo: bank?.Day ?? null };
+}
+
+/**
+ * Names the uploads that count now. Deleted ones stay in the list, so it never
+ * returns to an earlier value.
+ */
+async function filesKey() {
+  const uploads = await rows(
+    `SELECT DumpId, IsActive FROM dbo.TrnDump
+     WHERE Status = 'completed' AND TypeKey IN ('${FILE_TYPES.join("', '")}')
+     ORDER BY DumpId`,
+  );
+  return createHash("sha256")
+    .update(JSON.stringify(uploads.map((u) => [u.DumpId, Number(u.IsActive)])))
+    .digest("hex");
+}
+
+/** The stored report, or null; without its table every run works everything out. */
+async function storedReport() {
+  try {
+    const stored = await queryFirst(
+      "SELECT FilesKey, DayKey, Report FROM dbo.TrnReconReport WHERE ReportId = 1",
+    );
+    return (
+      stored && {
+        files: stored.FilesKey,
+        day: stored.DayKey,
+        ...JSON.parse(gunzipSync(Buffer.from(stored.Report, "base64"))),
+      }
+    );
+  } catch (err) {
+    console.error("Stored reconciliation unavailable:", err.message);
+    return null;
+  }
+}
+
+async function storeReport({ files, day, ...report }) {
+  try {
+    await execute(
+      `SET XACT_ABORT ON; BEGIN TRAN;
+       DELETE FROM dbo.TrnReconReport WHERE ReportId = 1;
+       INSERT INTO dbo.TrnReconReport (ReportId, FilesKey, DayKey, Report)
+       VALUES (1, @FilesKey, @DayKey, @Report);
+       COMMIT`,
+      {
+        FilesKey: files,
+        DayKey: day,
+        Report: gzipSync(JSON.stringify(report)).toString("base64"),
+      },
+    );
+  } catch (err) {
+    // The report is still right; a later run stores it.
+    console.error("Reconciliation not stored:", err.message);
+  }
+}
+
+/**
+ * Every invoice's row, oldest first. Same files, day and limits: as stored.
+ * Otherwise the fully paid ones stay as stored and only the rest are worked out
+ * again; a new version of the code works out all of them.
+ */
+export async function currentReport() {
+  const today = todayInIndia();
+  // The key is read before the rows: a file landing meanwhile makes it old.
+  const [files, days, stored] = await Promise.all([
+    filesKey(),
+    waitDays(),
+    storedReport(),
+  ]);
+  const day = [today, days.irnDays, days.paymentDays].join("|");
+  const kept = stored?.code === CODE_VERSION ? stored : null;
+  if (kept?.files === files && kept.day === day) return kept;
+
+  const [invoices, documents, upTo] = await Promise.all([
+    loadInvoices(NOT_RETURN),
+    loadDocuments(),
+    filesUpTo(),
+  ]);
+  const report = {
+    files,
+    day,
+    code: CODE_VERSION,
+    ...upTo,
+    rows: reconcile({
+      invoices,
+      ...documents,
+      saved: new Map(kept?.rows.map((row) => [row.BillNo, row])),
+      days,
+      today,
+    }),
+  };
+  await storeReport(report);
+  return report;
+}
+
+/** After a file is saved: has the report ready before anyone opens it. */
+export async function prepareReport() {
+  try {
+    await currentReport();
+  } catch (err) {
+    // The next run works it out instead.
+    console.error("Reconciliation not prepared:", err.message);
+  }
+}
+
+/** The main parties in the uploaded invoices, without their locations. */
+export async function reconciliationParties() {
+  const found = await rows(
+    `SELECT DISTINCT Particulars AS Party
+     FROM dbo.TrnDumpInvoiceRow WHERE ${NOT_RETURN.join(" AND ")}`,
+  );
+  const names = new Set(found.map((r) => mainParty(r.Party)).filter(Boolean));
+  return succeeded([...names].sort((a, b) => a.localeCompare(b)));
 }
 
 /** The sums and bank lines behind one invoice's status; never saved. */
@@ -168,9 +259,7 @@ export async function reconciliationWorking(bill) {
     Bill: billNo,
   });
   if (!invoice) return refused("That invoice is not in the uploaded files.");
-  const {
-    rows: [row],
-  } = reconcile({
+  const [row] = reconcile({
     invoices: [invoice],
     ...(await loadDocuments()),
     days: await waitDays(),
@@ -180,74 +269,57 @@ export async function reconciliationWorking(bill) {
     bill: row.BillNo,
     status: row.Status,
     checks: row.Checks,
-    invoiceAmount: row.FkInvoiceAmount,
-    tds: row.Tds,
+    ...Object.fromEntries(
+      [...SUMMED, "Financing", "Settled", "FkInvoiceAmount"].map((name) => [
+        name,
+        row[name],
+      ]),
+    ),
     ...row.Working,
   });
 }
 
 /**
- * filters: { from, to, search, status }; dates are invoice dates and at least
- * one of the four is required. Sales returns are left out.
+ * filters: { from, to, search, status, party }; dates are invoice dates and at
+ * least one of the five is required. Sales returns are left out.
  */
 export async function reconciliation(filters = {}) {
   const from = realDay(filters.from);
   const to = realDay(filters.to);
   const search = searchText(filters.search).toLowerCase();
   const status = searchText(filters.status);
-  if (!from && !to && !search && !status)
-    return refused("Choose a date range, a status or some text to search.");
-
-  const where = [CURRENT, "BillNo NOT LIKE 'SR-%'"];
-  const params = {};
-  if (from) {
-    where.push("InvoiceDate >= @From");
-    params.From = from;
-  }
-  if (to) {
-    where.push("InvoiceDate <= @To");
-    params.To = to;
-  }
-  const invoices = await loadInvoices(where, params);
-  const dateWhere = where.slice(2).join(" AND ") || "1 = 1";
-  const closed = await savedClosed(invoices, params, dateWhere);
-  const open = invoices.filter((i) => !closed.has(i.BillNo));
-
-  let asOf;
-  let fresh = [];
-  if (open.length) {
-    const documents = await loadDocuments();
-    ({ asOf, rows: fresh } = reconcile({
-      invoices: open,
-      ...documents,
-      days: await waitDays(),
-    }));
-    await saveStatuses(fresh);
-  } else {
-    const latest = await queryFirst(
-      `SELECT CONVERT(varchar(10), MAX(IrnCreatedAt), 23) AS Day
-       FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
+  const party = searchText(filters.party);
+  if (!from && !to && !search && !status && !party)
+    return refused(
+      "Choose a date range, a party, a status or some text to search.",
     );
-    asOf = latest?.Day ?? null;
-  }
 
-  const byBill = new Map(fresh.map((row) => [row.BillNo, row]));
-  const all = invoices.map((invoice, index) => ({
-    ...(closed.get(invoice.BillNo) ?? byBill.get(invoice.BillNo)),
-    SNo: index + 1,
-  }));
+  const report = await currentReport();
+  const all = report.rows
+    .filter(
+      (row) =>
+        (!from || row.InvoiceDate >= from) && (!to || row.InvoiceDate <= to),
+    )
+    .map(({ Print: _, ...row }, index) => ({ ...row, SNo: index + 1 }));
   const found = all.filter(
     (row) =>
-      !search ||
-      [row.BillNo, row.Party, row.IrnId, row.Utrs].some((value) =>
-        value?.toLowerCase().includes(search),
-      ),
+      (!party || mainParty(row.Party) === party) &&
+      (!search ||
+        [
+          row.BillNo,
+          row.Party,
+          row.IrnId,
+          row.Utrs,
+          row.PoNumber,
+          row.DocketNo,
+        ].some((value) => value?.toLowerCase().includes(search))),
   );
   return succeeded({
     columns: COLUMNS,
     groups: GROUPS,
     today: todayInIndia(),
-    asOf,
+    asOf: report.asOf,
+    bankUpTo: report.bankUpTo,
     counts: summary(found),
     rows: found.filter((row) => !status || row.Status === status),
   });
