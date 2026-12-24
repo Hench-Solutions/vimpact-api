@@ -155,13 +155,7 @@ const columnOf = (type, name) => type.columns.find((c) => c.name === name);
 /** The columns of the usual view: one row per invoice where a type has that. */
 function viewColumns(type) {
   const { group } = type;
-  if (!group) {
-    const columns = columnsOf(type);
-    // On screen the worked-out columns come before the long narration.
-    return type.filled ?
-        columns.sort((a, b) => (a.kind === "long") - (b.kind === "long"))
-      : columns;
-  }
+  if (!group) return columnsOf(type);
   const pick = (name) => {
     const { heading, kind } = columnOf(type, name);
     return { name, heading, kind };
@@ -385,7 +379,7 @@ export async function filledRows(value) {
   const type = dump && readyType(dump.TypeKey);
   if (!type?.filled || dump.Status !== "completed") return refused(NOT_FOUND);
   const { recordset } = await query(
-    `SELECT RowId, DumpId, ${type.columns.map((c) => selectColumn(c)).join(", ")}
+    `SELECT RowId, DumpId, ExcelRow, ${type.columns.map((c) => selectColumn(c)).join(", ")}
      FROM dbo.${type.table} WHERE DumpId = @DumpId ORDER BY RowId`,
     { DumpId: dump.DumpId },
   );

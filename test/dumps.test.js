@@ -1104,6 +1104,16 @@ describe("receipt vouchers: the three bank columns are filled when viewed", () =
     // The same figures for the download, and in the search across uploads.
     const sheet = (await get(`/${dump.dumpId}/filled`)).obj;
     expect(filled(sheet.rows)).toEqual(filled(await rows(dump.dumpId)));
+    // The download writes each line back to its own row of the file.
+    expect(sheet.rows.every((row) => row.ExcelRow > 1)).toBe(true);
+    // On screen too, the three columns come after all of the file's own.
+    const view = (await get(`/${dump.dumpId}/rows`)).obj.columns;
+    expect(view.slice(-4).map((column) => column.name)).toEqual([
+      "Narration",
+      "PaidInBank",
+      "UtrNo",
+      "Diff",
+    ]);
     expect(sheet.columns.map((c) => c.heading)).toEqual(RECEIPT_HEADERS);
     expect((await get("/records?type=receipt")).obj.items).toHaveLength(3);
   });
