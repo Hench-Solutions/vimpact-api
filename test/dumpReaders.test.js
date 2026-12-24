@@ -40,6 +40,42 @@ function rejection(read) {
   throw new Error("the file was accepted");
 }
 
+describe("sales vouchers", () => {
+  /** An item line with its invoice number, amount and "AMT WITH GST" replaced. */
+  const line = (bill, amount, withGst = "") =>
+    INVOICE_LINES[0].map((cell, i) =>
+      i === 4 ? bill
+      : i === 12 ? amount
+      : i === 13 ? withGst
+      : cell,
+    );
+
+  test("sales returns listed in the file are not saved as invoices", () => {
+    const { rows } = invoice({
+      lines: [line("INV/001", 100, 118), line("SR-INV/1", -50)],
+    });
+    expect(rows.map((r) => r.BillNo)).toEqual(["INV/001"]);
+  });
+
+  test("a file holding only sales returns is refused", () => {
+    expect(rejection(() => invoice({ lines: [line("SR-INV/1", -50)] }))).toBe(
+      "This file has only sales returns (SR-), no invoices. Upload it as Sales Return.",
+    );
+  });
+
+  test("a blank amount with GST is filled, adding up to 18% on the invoice", () => {
+    const { rows } = invoice({
+      lines: [
+        line("INV/001", 0.25),
+        line("INV/001", 0.25),
+        line("INV/002", 10, 99),
+      ],
+    });
+    // 0.50 + 18% = 0.59; each line rounded alone would give 0.60.
+    expect(rows.map((r) => r.AmountWithGst)).toEqual([0.3, 0.29, 99]);
+  });
+});
+
 describe("bank statement", () => {
   test("reads the entries from an old-format .xls, below the letterhead", () => {
     const result = bank();

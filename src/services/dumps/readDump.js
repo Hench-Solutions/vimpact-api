@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 import { checkStatement, readStatement } from "./bank.js";
 import { readCell } from "./cells.js";
 import { DumpFileError } from "./errors.js";
-import { checkInvoiceTotals, readInvoices } from "./invoice.js";
+import { checkInvoiceTotals, readInvoices, salesInvoices } from "./invoice.js";
 import { readyType } from "./types.js";
 
 export { DumpFileError };
@@ -254,9 +254,10 @@ export function readDump(typeKey, bytes, { maxRows = MAX_ROWS } = {}) {
   if (indexes.length > maxRows) throw tooManyRows(indexes.length, maxRows);
   refuseUnheaded(grid, indexes, columns);
 
-  const rows = convert(grid, indexes, columns);
+  let rows = convert(grid, indexes, columns);
   if (invoices)
     checkInvoiceTotals(rows, invoices, columns, type.vouchers.totals);
+  if (typeKey === "invoice") rows = salesInvoices(rows);
   return {
     rows,
     summary:

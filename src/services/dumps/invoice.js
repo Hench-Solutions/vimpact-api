@@ -72,3 +72,28 @@ export function checkInvoiceTotals(rows, { total }, columns, totals) {
       );
   }
 }
+
+/**
+ * The sales export also lists returns (SR- vouchers), which have their own
+ * upload, and may leave "AMT WITH GST" blank. Runs after the totals check, which
+ * counts the returns. The GST is rounded on the invoice's running total, so its
+ * lines add up to the reconciliation's figure to the paisa.
+ */
+export function salesInvoices(rows) {
+  const sales = rows.filter((row) => !/^SR-/i.test(row.BillNo));
+  if (!sales.length)
+    throw new DumpFileError(
+      "This file has only sales returns (SR-), no invoices. Upload it as Sales Return.",
+    );
+  const running = new Map();
+  for (const row of sales) {
+    if (row.AmountWithGst != null || row.Amount == null) continue;
+    const before = running.get(row.BillNo) ?? 0;
+    const after = before + Math.round(row.Amount * 100);
+    running.set(row.BillNo, after);
+    row.AmountWithGst = (withGst(after) - withGst(before)) / 100;
+  }
+  return sales;
+}
+
+const withGst = (cents) => Math.round((cents * 118) / 100);
