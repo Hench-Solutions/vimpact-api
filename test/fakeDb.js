@@ -1,10 +1,13 @@
 // Runs the API's own SQL against in-memory SQLite. SQL Server itself is checked end to end.
 
+import { gunzipSync, gzipSync } from "node:zlib";
+
 import { Database } from "bun:sqlite";
 import { mock } from "bun:test";
 import jwt from "jsonwebtoken";
 
 import { DUMP_TYPES } from "../src/services/dumps/types.js";
+import { COLUMNS } from "../src/services/reconciliation/build.js";
 import { PAGE_ROWS, ROLE_PAGE_ROWS, ROLE_ROWS } from "./rolesFixture.js";
 
 // Bun loads .env, so overwrite everything that could reach a real service.
@@ -87,6 +90,11 @@ export function reset() {
     "CREATE TABLE TrnReconReport (ReportId INTEGER PRIMARY KEY, FilesKey TEXT, DayKey TEXT, Report TEXT)",
   );
   db.run(
+    `CREATE TABLE TrnReconInvoice (${COLUMNS.slice(1)
+      .map((c) => c.name)
+      .join(", ")}, [Print], PRIMARY KEY (BillNo))`,
+  );
+  db.run(
     "CREATE TABLE MstAppSetting (SettingKey TEXT PRIMARY KEY, SettingValue TEXT, UpdatedBy INTEGER)",
   );
   db.run(`INSERT INTO MstPage VALUES ${PAGE_ROWS}`);
@@ -125,10 +133,39 @@ function newPass(guardId) {
 
 /** T-SQL → SQLite for the few differences these queries use. Gate pass reads are left empty. */
 function run(sql, params = {}) {
+  // COMPRESS((... FOR JSON PATH)) AS Data and DECOMPRESS(@x): gzipped UTF-16 JSON.
+  const packed =
+    /COMPRESS\(\((SELECT[\s\S]+?) FOR JSON PATH, INCLUDE_NULL_VALUES\)\) AS Data/;
+  const inner = packed.exec(sql)?.[1];
+  if (inner) {
+    const list = run(inner);
+    const Data =
+      list.length ?
+        gzipSync(Buffer.from(JSON.stringify(list), "utf16le"))
+      : null;
+    return run(sql.replace(packed, "NULL AS Data"), params).map((row) => ({
+      ...row,
+      Data,
+    }));
+  }
+  if (/DECOMPRESS/.test(sql)) {
+    sql = sql.replace(/CAST\(DECOMPRESS\((@\w+)\) AS nvarchar\(max\)\)/g, "$1");
+    params = { ...params, Rows: gunzipSync(params.Rows).toString("utf16le") };
+  }
   // The gate pass number batch is T-SQL only; stand in for it (the real one runs end to end).
   if (/MERGE/.test(sql)) return [newPass(params.GuardId)];
   const statements = sql
     .replace(/dbo\./g, "")
+    // OPENJSON is SQLite's json_each, one column at a time.
+    .replace(
+      /SELECT ([\w[\], ]+) FROM OPENJSON\((@\w+)\) WITH \([^;]+\)/g,
+      (_, names, json) =>
+        `SELECT ${names
+          .replace(/[[\]]/g, "")
+          .split(", ")
+          .map((name) => `json_extract(value, '$.${name}')`)
+          .join(", ")} FROM json_each(${json})`,
+    )
     .replace(/ WITH \(INDEX\(\w+\)\)/g, "")
     .replace(/SELECT @@ROWCOUNT AS Changed/g, "SELECT changes() AS Changed")
     .replace(

@@ -1,5 +1,3 @@
-import { gunzipSync, gzipSync } from "node:zlib";
-
 import {
   afterAll,
   beforeAll,
@@ -716,14 +714,10 @@ describe("POST /Report/reconciliation", () => {
     (await ask({ from: "2026-11-01" }, 9)).obj.rows.map((r) => r.Status);
 
   /** Changes a stored row by hand: it survives only while the row is not worked out again. */
-  const mark = (n) => {
-    const { Report } = db.db.query("SELECT Report FROM TrnReconReport").get();
-    const report = JSON.parse(gunzipSync(Buffer.from(Report, "base64")));
-    report.rows.find((r) => r.BillNo === `VIJ/${n}/2026-27`).Warehouse = "kept";
-    db.db.run("UPDATE TrnReconReport SET Report = ?", [
-      gzipSync(JSON.stringify(report)).toString("base64"),
-    ]);
-  };
+  const mark = (n) =>
+    db.db.run(
+      `UPDATE TrnReconInvoice SET Warehouse = 'kept' WHERE BillNo = 'VIJ/${n}/2026-27'`,
+    );
   const kept = async () =>
     (await ask({ from: "2026-11-01" })).obj.rows
       .filter((r) => r.Warehouse === "kept")
@@ -842,6 +836,212 @@ describe("POST /Report/reconciliation", () => {
     });
     expect(gone.status).toBe(200);
     expect(await statuses()).toEqual(["Awaiting IRN"]);
+  });
+
+  test("each invoice is also saved as a readable row, replaced on every change", async () => {
+    const saved = () =>
+      db.db
+        .query(
+          "SELECT BillNo, AmountWithGst, Paid, Status FROM TrnReconInvoice ORDER BY BillNo",
+        )
+        .all();
+    bill(1, 100);
+    await statuses();
+    expect(saved()).toEqual([
+      {
+        BillNo: "VIJ/1/2026-27",
+        AmountWithGst: 118,
+        Paid: 0,
+        Status: "Awaiting IRN",
+      },
+    ]);
+    bill(3, 200);
+    const { rows } = (await ask({ from: "2026-11-01" })).obj;
+    expect(saved()).toEqual(
+      rows.map(({ BillNo, AmountWithGst, Paid, Status }) => ({
+        BillNo,
+        AmountWithGst,
+        Paid,
+        Status,
+      })),
+    );
+    expect(saved()).toHaveLength(2);
+  });
+
+  const at = (day) => setSystemTime(new Date(`${day}T06:00:00Z`));
+  const answer = async () => {
+    const { rows, counts, asOf, bankUpTo } = (
+      await ask({ from: "2026-01-01" }, 9)
+    ).obj;
+    return { rows, counts, asOf, bankUpTo };
+  };
+  /** The same question with nothing stored: everything is worked out. */
+  const fromScratch = async () => {
+    db.db.run("DELETE FROM TrnReconReport");
+    db.db.run("DELETE FROM TrnReconInvoice");
+    return answer();
+  };
+  /** Every kind of invoice: settled, partly paid, waiting, set aside. */
+  const everyKind = () => {
+    for (const n of [1, 2, 3, 4, 5, 6, 7]) bill(n, 100);
+    paid(1);
+    deposit(1);
+    // 3 is partly paid on the same UTR as 4, which is paid in full.
+    const id = dump("payout");
+    const line = (n, PaymentAmount, UtrNumber, more = {}) =>
+      insert("TrnDumpPayoutRow", id, {
+        InvoiceNumber: `20261101-29-VIJ/${n}/2026-27`,
+        CheckNumber: `S${n}`,
+        InvoiceType: "STANDARD",
+        InvoiceAmount: 118,
+        TdsAmount: 0,
+        PaymentAmount,
+        PaymentDate: "2026-11-10",
+        UtrNumber,
+        BankCharges: 0,
+        ...more,
+      });
+    line(3, 60, "SHARED00000001");
+    line(4, 118, "SHARED00000001");
+    insert("TrnDumpBankRow", dump("bank"), {
+      TxnDate: "2026-11-10",
+      ValueDate: "2026-11-10",
+      RefNo: "SHARED00000001",
+      Deposit: 178,
+      ClosingBalance: 1,
+    });
+    // 5 is listed with no money yet, and has a debit note; 6 has its IRN.
+    line(5, 0, null, { ErpId: "ERP5" });
+    insert("TrnDumpPayoutRow", id, {
+      InvoiceNumber: "DN-ERP5",
+      CheckNumber: "D5",
+      InvoiceType: "CREDIT",
+      InvoiceAmount: -20,
+      PaymentAmount: 0,
+    });
+    insert("TrnDumpGrnRow", dump("grn"), {
+      IrnId: "IRN6",
+      IrnStatus: "Completed",
+      VendorInvoiceId: "VIJ/6/2026-27",
+      InvoiceId: "ERP6",
+      IrnCreatedAt: "2026-11-02",
+    });
+  };
+
+  test("on a new day settled invoices come from the table and the bank is not read", async () => {
+    bill(1, 100);
+    bill(3, 100);
+    paid(1);
+    deposit(1);
+    await statuses();
+    mark(1);
+    db.db.run("DROP TABLE TrnDumpBankRow");
+    try {
+      at("2026-11-25");
+      expect(await statuses()).toEqual([
+        "Fully paid (UTR Received)",
+        "IRN Pending",
+      ]);
+      expect(await kept()).toEqual(["VIJ/1/2026-27"]);
+    } finally {
+      at("2026-11-05");
+    }
+  });
+
+  test("over days and limit changes the answer is the same as working everything out", async () => {
+    everyKind();
+    const days = [
+      "2026-11-05",
+      // The IRN's payment is overdue here, before any IRN is.
+      "2026-11-11",
+      "2026-11-14",
+      "2026-11-25",
+      "2027-01-31",
+    ];
+    const run = async (read) => {
+      const seen = [];
+      try {
+        for (const day of days) {
+          at(day);
+          seen.push(await read());
+        }
+        await call("/Report/settings", {
+          as: 1,
+          method: "POST",
+          body: { irnDays: 200, paymentDays: 200 },
+        });
+        seen.push(await read());
+      } finally {
+        at("2026-11-05");
+        db.db.run("DELETE FROM MstAppSetting");
+      }
+      return seen;
+    };
+    const stored = await run(answer);
+    const full = await run(fromScratch);
+    expect(stored).toEqual(full);
+    // The cases do differ from day to day: overdue, then pending, then limits.
+    const statusLists = full.map((a) => a.rows.map((r) => r.Status).join());
+    expect(new Set(statusLists).size).toBeGreaterThan(2);
+  });
+
+  test("after each kind of file change the answer is the same as working everything out", async () => {
+    everyKind();
+    const changes = [
+      () => {
+        insert("TrnDumpReturnRow", dump("return"), {
+          ReturnDate: "2026-11-04",
+          BillNo: "SR-VIJ/1/26-27",
+          SaleBillNo: "VIJ/1/2026-27",
+          ItemDetails: "x",
+          Quantity: 4,
+          Amount: 40,
+        });
+      },
+      () => {
+        db.db.run(
+          "UPDATE TrnDumpPayoutRow SET IsActive = 0 WHERE CheckNumber = 'C1'",
+        );
+        paid(1);
+      },
+      () => deposit(6),
+      () => paid(6),
+      () => bill(8, 50),
+      () => db.db.run("UPDATE TrnDump SET IsActive = 0 WHERE TypeKey = 'bank'"),
+    ];
+    await answer();
+    for (const change of changes) {
+      change();
+      const stored = await answer();
+      expect(stored).toEqual(await fromScratch());
+    }
+  });
+
+  test("two runs on a new day give the same answer and store each row once", async () => {
+    everyKind();
+    await answer();
+    try {
+      at("2026-11-14");
+      const [one, two] = await Promise.all([answer(), answer()]);
+      expect(one).toEqual(two);
+      expect(await answer()).toEqual(one);
+      expect(await fromScratch()).toEqual(one);
+    } finally {
+      at("2026-11-05");
+    }
+    expect(
+      db.db.query("SELECT COUNT(*) AS n FROM TrnReconInvoice").get().n,
+    ).toBe(7);
+  });
+
+  test("a table that lost a row is not trusted", async () => {
+    bill(1, 100);
+    bill(3, 100);
+    await statuses();
+    db.db.run("DELETE FROM TrnReconInvoice WHERE BillNo = 'VIJ/1/2026-27'");
+    expect(await statuses()).toHaveLength(2);
+    db.db.run("DROP TABLE TrnReconInvoice");
+    expect(await statuses()).toHaveLength(2);
   });
 
   test("a stored report that is missing or damaged is worked out again", async () => {

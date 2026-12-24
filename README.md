@@ -193,9 +193,67 @@ CREATE INDEX IX_TrnDumpReceiptRow_Key ON dbo.TrnDumpReceiptRow (BillNo);
 CREATE INDEX IX_TrnDumpReceiptRow_ReplacedBy ON dbo.TrnDumpReceiptRow (ReplacedBy);
 ```
 
+The reconciliation keeps its rows in this table, one per invoice:
+
+```sql
+CREATE TABLE dbo.TrnReconInvoice (
+  InvoiceDate date NULL,
+  BillNo nvarchar(200) NOT NULL CONSTRAINT PK_TrnReconInvoice PRIMARY KEY,
+  AmountWithGst decimal(18,2) NULL,
+  Party nvarchar(max) NULL,
+  IsFlipkart nvarchar(max) NULL,
+  PoNumber nvarchar(max) NULL,
+  DocketNo nvarchar(max) NULL,
+  Transporter nvarchar(max) NULL,
+  BusyAmount decimal(18,2) NULL,
+  IrnId nvarchar(max) NULL,
+  IrnStatus nvarchar(max) NULL,
+  IrnDate date NULL,
+  Warehouse nvarchar(max) NULL,
+  InvoiceQty decimal(18,3) NULL,
+  ReceivedQty decimal(18,3) NULL,
+  RejectedQty decimal(18,3) NULL,
+  RejectionReason nvarchar(max) NULL,
+  IrnAmount decimal(18,2) NULL,
+  ErpId nvarchar(max) NULL,
+  FkInvoiceAmount decimal(18,2) NULL,
+  ReportTds decimal(18,2) NULL,
+  DebitNoteCount decimal(18,3) NULL,
+  DebitNoteAmount decimal(18,2) NULL,
+  Settled decimal(18,2) NULL,
+  ReportCharges decimal(18,2) NULL,
+  Utrs nvarchar(max) NULL,
+  LastPaymentDate date NULL,
+  BankAmount decimal(18,2) NULL,
+  BankDates nvarchar(max) NULL,
+  BankRefs nvarchar(max) NULL,
+  ReturnNos nvarchar(max) NULL,
+  ReturnDates nvarchar(max) NULL,
+  ReturnQty decimal(18,3) NULL,
+  ReturnAmount decimal(18,2) NULL,
+  ReturnType nvarchar(max) NULL,
+  Status nvarchar(max) NULL,
+  ReturnWithGst decimal(18,2) NULL,
+  NetInvoice decimal(18,2) NULL,
+  HairCut decimal(18,2) NULL,
+  Charges decimal(18,2) NULL,
+  Tds decimal(18,2) NULL,
+  SetOff decimal(18,2) NULL,
+  NetPayable decimal(18,2) NULL,
+  Paid decimal(18,2) NULL,
+  Outstanding decimal(18,2) NULL,
+  ToReceive decimal(18,2) NULL,
+  PaidNoUtr decimal(18,2) NULL,
+  Financing decimal(18,2) NULL,
+  Checks nvarchar(max) NULL,
+  [Print] nvarchar(max) NULL,
+  UpdatedAt datetime2(0) NOT NULL CONSTRAINT DF_TrnReconInvoice_UpdatedAt DEFAULT (GETDATE())
+);
+```
+
 ### Invoice reconciliation
 
-Built from the current rows of the five documents to the client's own Reconciliation sheet. Invoice amount is BUSY's `Amount` + 18% GST. What Flipkart holds back is the Hair Cut (partly paid); payments with no UTR are matched to the bank by day, and the gap (under 1%) is the payment partner's financing charge. The finished report is stored in `TrnReconReport` (one row, compressed). Until a file, the day or a day limit changes, a run uses it as it is. After a change, invoices already "Fully paid" stay as stored and only the rest are worked out again. Each fully paid row keeps a fingerprint of its own data (invoice, IRNs, payments, debit notes, returns, bank match), so a late return, a correction or a deleted file works out just the invoices it touches. All rows of the files are still read, since invoices share bank credits. A deploy works everything out once. An upload prepares it in the background. Rows changed by hand in the database are not noticed: delete the stored row afterwards. `TrnInvoiceRecon` is no longer used.
+Built from the current rows of the five documents to the client's own Reconciliation sheet. Invoice amount is BUSY's `Amount` + 18% GST. What Flipkart holds back is the Hair Cut (partly paid); payments with no UTR are matched to the bank by day, and the gap (under 1%) is the payment partner's financing charge. The rows are kept in `TrnReconInvoice`; `TrnReconReport` records which files, day and code they came from. Nothing changed: the rows are served from the table (read and written compressed, so it is quick from a distance) and no file is read. Another day or day limit: rows with money received stay as they are, and only unpaid invoices are read and worked out (the bank statement is not read). A file added or deleted: all files are read, since a late return or correction can change a settled invoice; a fully paid one stays as stored while the fingerprint of its own data is the same. A deploy works everything out once. An upload prepares it in the background. Rows changed by hand in the database are not noticed: delete the `TrnReconReport` row afterwards. `TrnInvoiceRecon` is no longer used.
 
 ### Gate pass invoice check
 
