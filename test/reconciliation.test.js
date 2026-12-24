@@ -152,6 +152,21 @@ describe("reconciliation rules", () => {
     expect(found[1]).toMatchObject({ Tds: 1, Charges: 5, Outstanding: 0 });
   });
 
+  test("the summary counts overdue payments as awaiting payment, like the client's sheet", () => {
+    const list = run({
+      invoices: [invoice(1), invoice(2)],
+      irns: [
+        irn(1, { IrnDate: "2026-11-15" }),
+        irn(2, { IrnDate: "2026-11-15" }),
+      ],
+      days: { irnDays: 12, paymentDays: 10 },
+    });
+    list[1].Status = "Payment Due";
+    expect(summary(list).map((s) => [s.status, s.count, s.ToReceive])).toEqual([
+      ["Awaiting payment", 2, 2360],
+    ]);
+  });
+
   test("a return lowers the net invoice; one on a paid invoice is noted", () => {
     const back = (bill, no, Quantity, Amount) => ({
       BillNo: no,

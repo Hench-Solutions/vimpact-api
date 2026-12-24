@@ -45,7 +45,7 @@ async function loadVouchers() {
   return vouchers;
 }
 
-export function isVerified(vouchers, invoiceNo, vendorName) {
+function isVerified(vouchers, invoiceNo, vendorName) {
   const key = billKey(invoiceNo);
   if (!key) return false;
   const vendor = nameKey(vendorName);

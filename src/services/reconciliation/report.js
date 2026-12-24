@@ -25,7 +25,6 @@ const STATUS_ORDER = [
   "Awaiting IRN",
   "IRN Pending",
   "Awaiting payment",
-  "Payment Due",
   "Partly paid (UTR Received)",
   "Partly paid (UTR Awaited)",
   "Paid, not in bank",
@@ -33,6 +32,9 @@ const STATUS_ORDER = [
   "Fully paid (UTR Received)",
   "Not a Flipkart invoice",
 ];
+/** The summary line a status counts in: the client's sheet keeps overdue payments with the waiting ones. */
+const lineOf = (status) =>
+  status === "Payment Due" ? "Awaiting payment" : status;
 /** The columns the summary adds up for each status. */
 const SUMMED = [
   "AmountWithGst",
@@ -62,9 +64,9 @@ const cents = (amount) => Math.round(Number(amount) * 100);
 export function summary(list) {
   const totals = new Map();
   for (const row of list) {
-    if (!totals.has(row.Status))
-      totals.set(row.Status, [0, ...SUMMED.map(() => 0)]);
-    const total = totals.get(row.Status);
+    const line = lineOf(row.Status);
+    if (!totals.has(line)) totals.set(line, [0, ...SUMMED.map(() => 0)]);
+    const total = totals.get(line);
     total[0] += 1;
     SUMMED.forEach((name, i) => (total[i + 1] += cents(row[name] ?? 0)));
   }
@@ -123,7 +125,7 @@ async function loadDocuments() {
   return { irns, payments, bank, returns };
 }
 
-/** The last day the IRN report and the bank statement reach. */
+/** The last day the IRN report and the bank statement reach; a statement may end on days without entries. */
 async function filesUpTo() {
   const [irn, bank] = await Promise.all([
     queryFirst(
@@ -131,8 +133,8 @@ async function filesUpTo() {
        FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
     ),
     queryFirst(
-      `SELECT CONVERT(varchar(10), MAX(TxnDate), 23) AS Day
-       FROM dbo.TrnDumpBankRow WHERE ${CURRENT}`,
+      `SELECT CONVERT(varchar(10), MAX(PeriodTo), 23) AS Day FROM dbo.TrnDump
+       WHERE DumpId IN (SELECT DumpId FROM dbo.TrnDumpBankRow WHERE ${CURRENT})`,
     ),
   ]);
   return { asOf: irn?.Day ?? null, bankUpTo: bank?.Day ?? null };
@@ -197,7 +199,7 @@ async function storeReport({ files, day, ...report }) {
  * Otherwise the fully paid ones stay as stored and only the rest are worked out
  * again; a new version of the code works out all of them.
  */
-export async function currentReport() {
+async function currentReport() {
   const today = todayInIndia();
   // The key is read before the rows: a file landing meanwhile makes it old.
   const [files, days, stored] = await Promise.all([
@@ -321,6 +323,9 @@ export async function reconciliation(filters = {}) {
     asOf: report.asOf,
     bankUpTo: report.bankUpTo,
     counts: summary(found),
-    rows: found.filter((row) => !status || row.Status === status),
+    // "Awaiting payment" opens all its line counts; "Payment Due" only the overdue.
+    rows: found.filter(
+      (row) => !status || [row.Status, lineOf(row.Status)].includes(status),
+    ),
   });
 }

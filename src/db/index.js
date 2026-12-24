@@ -61,7 +61,7 @@ function normalizeConnectionString(connStr) {
 }
 
 /** Parse ADO.NET-style connection strings into mssql config. */
-export function parseConnectionString(connStr) {
+function parseConnectionString(connStr) {
   if (!connStr) throw new Error("DB_CONNECT is not configured.");
 
   const normalized = normalizeConnectionString(connStr);
