@@ -10,6 +10,7 @@ import {
 } from "../services/dumps/uploads.js";
 import {
   fileLink,
+  filledRows,
   getDump,
   listDumps,
   listRecords,
@@ -58,6 +59,10 @@ router.get(
 router.get(
   "/:id/rows",
   reply((req) => listRows(req.params.id, req.query)),
+);
+router.get(
+  "/:id/filled",
+  reply((req) => filledRows(req.params.id)),
 );
 router.get(
   "/:id/file",

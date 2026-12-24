@@ -243,8 +243,8 @@ describe("reconciliation rules", () => {
     ).toEqual([
       "Flipkart",
       "Flipkart",
-      "Max Hypermarket",
-      "Max Hypermarket",
+      "Max Hyper Market India Private Limited",
+      "MAX HYPERMARKET IND PVT LTD",
       "OTHER LTD",
     ]);
   });

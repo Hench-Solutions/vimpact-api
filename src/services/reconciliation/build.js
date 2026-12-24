@@ -31,7 +31,6 @@ const FLIPKART = "Flipkart";
 export function mainParty(party) {
   const name = String(party ?? "").trim();
   if (/flipkart/i.test(name)) return FLIPKART;
-  if (/max\s*hyper\s*market/i.test(name)) return "Max Hypermarket";
   return name.replace(/\s*\([^)]*\)\s*$/, "");
 }
 
@@ -123,7 +122,7 @@ const charge = (p) => Math.abs(cents(Number(p.BankCharges ?? 0)));
 const net = (p) => cents(Number(p.PaymentAmount)) - charge(p);
 
 /** Banks rewrite Flipkart's reference, but keep the last 8 digits. */
-const last8 = (value) => {
+export const last8 = (value) => {
   const digits = String(value ?? "").replace(/\D/g, "");
   return digits.length >= 8 ? digits.slice(-8) : null;
 };
@@ -291,14 +290,14 @@ function bankView(p, setOff, match) {
 }
 
 /** "20261001-2900447-VIJ/1125/2026-27" -> "VIJ/1125/2026-27". */
-const billOf = (invoiceNumber) =>
+export const billOf = (invoiceNumber) =>
   invoiceNumber.replace(/^\d{8}-\d+-/, "").trim();
 
 /**
  * One bill, however Flipkart typed its year: "VIJ/807/26-27", "VIJ/842/2026-237"
  * and "10542026-27" (no slashes) -> "VIJ/807/27", "VIJ/842/27", "VIJ/1054/27".
  */
-const billKey = (bill) => {
+export const billKey = (bill) => {
   const text = String(bill ?? "")
     .trim()
     .toUpperCase();

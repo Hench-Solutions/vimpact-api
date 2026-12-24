@@ -16,14 +16,14 @@ export function readInvoices(
   grid,
   headingRow,
   columns,
-  { cells, totalRequired },
+  { cells, totalRequired, totalIn = "ItemDetails" },
 ) {
   const at = (name) => columns.findIndex((c) => c.name === name);
   const end = grid.findIndex(
     (row, i) =>
       i > headingRow &&
       isBlank(row[at("BillNo")]) &&
-      /^(grand\s*)?total$/i.test(String(row[at("ItemDetails")] ?? "").trim()),
+      /^(grand\s*)?total$/i.test(String(row[at(totalIn)] ?? "").trim()),
   );
   if (end === -1 && totalRequired)
     throw new DumpFileError(

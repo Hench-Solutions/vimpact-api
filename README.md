@@ -168,6 +168,31 @@ CREATE TABLE dbo.TrnReconReport (
 );
 ```
 
+Receipt Voucher uploads need this table first:
+
+```sql
+CREATE TABLE dbo.TrnDumpReceiptRow (
+  RowId bigint IDENTITY(1,1) NOT NULL CONSTRAINT PK_TrnDumpReceiptRow PRIMARY KEY NONCLUSTERED,
+  DumpId int NOT NULL CONSTRAINT FK_TrnDumpReceiptRow_Dump REFERENCES dbo.TrnDump (DumpId),
+  ExcelRow int NOT NULL,
+  IsActive bit NOT NULL CONSTRAINT DF_TrnDumpReceiptRow_IsActive DEFAULT (1),
+  ReplacedBy int NULL CONSTRAINT FK_TrnDumpReceiptRow_ReplacedBy REFERENCES dbo.TrnDump (DumpId),
+  VoucherDate date NOT NULL,
+  BillNo nvarchar(200) NOT NULL,
+  InvoiceNo nvarchar(200) NULL,
+  Account nvarchar(200) NOT NULL,
+  Debit decimal(18,2) NULL,
+  Credit decimal(18,2) NULL,
+  Narration nvarchar(1000) NULL,
+  PaidInBank nvarchar(200) NULL,
+  UtrNo nvarchar(200) NULL,
+  Diff nvarchar(200) NULL
+);
+CREATE CLUSTERED INDEX IX_TrnDumpReceiptRow_Dump ON dbo.TrnDumpReceiptRow (DumpId, RowId);
+CREATE INDEX IX_TrnDumpReceiptRow_Key ON dbo.TrnDumpReceiptRow (BillNo);
+CREATE INDEX IX_TrnDumpReceiptRow_ReplacedBy ON dbo.TrnDumpReceiptRow (ReplacedBy);
+```
+
 ### Invoice reconciliation
 
 Built from the current rows of the five documents to the client's own Reconciliation sheet. Invoice amount is BUSY's `Amount` + 18% GST. What Flipkart holds back is the Hair Cut (partly paid); payments with no UTR are matched to the bank by day, and the gap (under 1%) is the payment partner's financing charge. The finished report is stored in `TrnReconReport` (one row, compressed). Until a file, the day or a day limit changes, a run uses it as it is. After a change, invoices already "Fully paid" stay as stored and only the rest are worked out again. Each fully paid row keeps a fingerprint of its own data (invoice, IRNs, payments, debit notes, returns, bank match), so a late return, a correction or a deleted file works out just the invoices it touches. All rows of the files are still read, since invoices share bank credits. A deploy works everything out once. An upload prepares it in the background. Rows changed by hand in the database are not noticed: delete the stored row afterwards. `TrnInvoiceRecon` is no longer used.

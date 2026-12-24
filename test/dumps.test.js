@@ -13,6 +13,8 @@ import {
   payoutRow,
   PURCHASE_LINES,
   purchaseGrid,
+  RECEIPT_HEADERS,
+  receiptGrid,
   returnGrid,
   serial,
   workbook,
@@ -702,6 +704,7 @@ describe("searching records across uploads", () => {
       ["invoice", "Invoice", 1],
       ["return", "Sales Return", 0],
       ["purchase", "Purchase Voucher", 0],
+      ["receipt", "Receipt Voucher", 0],
     ]);
     const invoice = res.documents[3];
     expect(invoice.grouped).toBe(true);
@@ -810,6 +813,7 @@ describe("history and requests", () => {
       ["invoice", "Invoice", true],
       ["return", "Sales Return", true],
       ["purchase", "Purchase Voucher", true],
+      ["receipt", "Receipt Voucher", true],
     ]);
     expect(types[1].headings).toEqual(GRN_HEADERS);
     // Invoice is viewed one row per invoice.
@@ -1059,5 +1063,126 @@ describe("gate passes checked against purchase vouchers", () => {
     expect((await find({})).status).toBe(422);
     // A guard's role has no office pages.
     expect((await find({ InvoiceNo: "1820" }, 4)).status).toBe(403);
+  });
+});
+
+describe("receipt vouchers: the three bank columns are filled when viewed", () => {
+  const rows = async (id) => (await get(`/${id}/rows`)).obj.items;
+  const filled = (items) => items.map((r) => [r.PaidInBank, r.UtrNo, r.Diff]);
+  const paid = (bill, amount, utr) =>
+    payoutRow({
+      "Invoice Number": `20261001-1000000-${bill}`,
+      "Payment Amount": amount,
+      "Utr Number": utr,
+      "Check Number": bill,
+    });
+
+  test("each line is blank until the payment report and bank statement have it", async () => {
+    const dump = await upload("receipt", workbook(receiptGrid()));
+    expect(dump).toMatchObject({ status: "completed", rowCount: 3 });
+    expect(filled(await rows(dump.dumpId))).toEqual([
+      [null, null, null],
+      [null, null, null],
+      [null, null, null],
+    ]);
+
+    await upload("bank", bankFile(), "statement.xls");
+    await upload(
+      "payout",
+      workbook([
+        PAYOUT_HEADERS,
+        paid("VIJ/1/2026-27", 4000.4, "UTR0001"),
+        // Another amount for this bill is not this receipt.
+        paid("VIJ/2/2026-27", 55, "UTR0002"),
+      ]),
+    );
+    expect(filled(await rows(dump.dumpId))).toEqual([
+      [4000.4, "UTR0001", -0.4],
+      [null, null, null],
+      [5000.25, "0000000000000042", 0],
+    ]);
+    // The same figures for the download, and in the search across uploads.
+    const sheet = (await get(`/${dump.dumpId}/filled`)).obj;
+    expect(filled(sheet.rows)).toEqual(filled(await rows(dump.dumpId)));
+    expect(sheet.columns.map((c) => c.heading)).toEqual(RECEIPT_HEADERS);
+    expect((await get("/records?type=receipt")).obj.items).toHaveLength(3);
+  });
+
+  test("one bank deposit is not given to two vouchers", async () => {
+    await upload("bank", bankFile(), "statement.xls");
+    const bankLine = (no) => [
+      serial(2026, 10, 3),
+      no,
+      "",
+      "HDFC Bank A/C TEST",
+      5000.25,
+      0,
+    ];
+    const dump = await upload(
+      "receipt",
+      workbook(receiptGrid([bankLine("RECP/1"), bankLine("RECP/2")])),
+    );
+    expect(filled(await rows(dump.dumpId))).toEqual([
+      [5000.25, "0000000000000042", 0],
+      [null, null, null],
+    ]);
+  });
+
+  const voucher = (credit) => [
+    [serial(2026, 10, 3), "RECP/1", "VIJ/1/2026-27", "FLIPKART", 0, credit],
+    ["", "", "", "HDFC Bank A/C TEST", credit, 0],
+  ];
+  const receipt = async (lines) =>
+    (await upload("receipt", workbook(receiptGrid(lines)))).dumpId;
+
+  test("of two equal payments the one with the bank's reference is taken, else neither", async () => {
+    await upload("bank", bankFile(), "statement.xls");
+    const payments = (...utrs) =>
+      workbook([
+        PAYOUT_HEADERS,
+        ...utrs
+          .map((utr) => ({ utr, row: paid("VIJ/1/2026-27", 5000.25, utr) }))
+          .map(({ utr, row }) => {
+            row[PAYOUT_HEADERS.indexOf("Check Number")] = utr;
+            return row;
+          }),
+      ]);
+    // Two lines, so the deposit alone says nothing about either.
+    const id = await receipt([
+      [serial(2026, 10, 3), "RECP/1", "VIJ/1/2026-27", "FLIPKART", 0, 5000.25],
+      ["", "", "", "SUSPENSE", 0, 10],
+      ["", "", "", "HDFC Bank A/C TEST", 5000.25, 0],
+      ["", "", "", "FLIPKART EXPENSES", 10, 0],
+    ]);
+    await upload("payout", payments("UTR11111111", "UTR22222222"));
+    expect(filled(await rows(id))[0]).toEqual([null, null, null]);
+    await upload("payout", payments("XX00000042"));
+    expect(filled(await rows(id))[0]).toEqual([5000.25, "XX00000042", 0]);
+  });
+
+  test("a voucher's only line gets the deposit when the payment report has no such bill", async () => {
+    await upload("bank", bankFile(), "statement.xls");
+    const id = await receipt(voucher(5000));
+    // The bank line is 5000 in the books; no deposit of that, so both stay blank.
+    expect(filled(await rows(id))[0]).toEqual([null, null, null]);
+    const other = await receipt([
+      [serial(2026, 10, 3), "RECP/2", "", "SAFA TEST", 0, 5000],
+      ["", "", "", "HDFC Bank A/C TEST", 5000.25, 0],
+    ]);
+    expect(filled(await rows(other))[0]).toEqual([
+      5000.25,
+      "0000000000000042",
+      -0.25,
+    ]);
+  });
+
+  test("a file without the three columns is accepted, and only receipts are filled", async () => {
+    const dump = await upload(
+      "receipt",
+      workbook(receiptGrid(undefined, RECEIPT_HEADERS.slice(0, 7))),
+    );
+    expect(dump.status).toBe("completed");
+    const bank = await upload("bank", bankFile(), "statement.xls");
+    expect((await get(`/${bank.dumpId}/filled`)).code).not.toBe(200);
   });
 });

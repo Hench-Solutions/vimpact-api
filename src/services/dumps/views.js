@@ -10,6 +10,7 @@ import {
 } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { getStorage } from "../storage/index.js";
+import { fillReceipts } from "./receipts.js";
 import { DUMP_TYPES, readyType } from "./types.js";
 import { dumpId, SAVE_BROKE, STALE_SECONDS } from "./uploads.js";
 
@@ -143,14 +144,24 @@ async function findDump(value) {
 
 /** What the page needs to head the rows table. */
 const columnsOf = (type) =>
-  type.columns.map(({ name, heading, kind }) => ({ name, heading, kind }));
+  type.columns.map(({ name, heading, kind }) => ({
+    name,
+    heading: heading.replace("Amoiunt", "Amount"),
+    kind: type.filled?.[name] ?? kind,
+  }));
 
 const columnOf = (type, name) => type.columns.find((c) => c.name === name);
 
 /** The columns of the usual view: one row per invoice where a type has that. */
 function viewColumns(type) {
   const { group } = type;
-  if (!group) return columnsOf(type);
+  if (!group) {
+    const columns = columnsOf(type);
+    // On screen the worked-out columns come before the long narration.
+    return type.filled ?
+        columns.sort((a, b) => (a.kind === "long") - (b.kind === "long"))
+      : columns;
+  }
   const pick = (name) => {
     const { heading, kind } = columnOf(type, name);
     return { name, heading, kind };
@@ -185,6 +196,7 @@ export async function getDump(value, canDelete = false) {
     ...dump,
     columns: viewColumns(type),
     grouped: !!type.group,
+    filledDownload: !!type.filled,
     replacedRows: Number(counts?.ReplacedRows || 0),
     replacedOlder: Number(counts?.ReplacedOlder || 0),
     // Invoices in an invoice upload; its rows are their item lines.
@@ -263,8 +275,9 @@ async function pageOfRows(
       { ...params, Skip: (page - 1) * pageSize, Take: pageSize },
     ),
   ]);
+  if (type.filled) await fillReceipts(result.recordset || []);
   return succeeded({
-    columns: grouped ? viewColumns(type) : columnsOf(type),
+    columns: grouped || type.filled ? viewColumns(type) : columnsOf(type),
     grouped,
     items: result.recordset || [],
     total: Number(count?.Cnt || 0),
@@ -364,6 +377,25 @@ async function listAllRecords(filters) {
     }),
   );
   return succeeded({ documents });
+}
+
+/** Every row of a receipt voucher upload, filled, for the Excel download. */
+export async function filledRows(value) {
+  const dump = await findDump(value);
+  const type = dump && readyType(dump.TypeKey);
+  if (!type?.filled || dump.Status !== "completed") return refused(NOT_FOUND);
+  const { recordset } = await query(
+    `SELECT RowId, DumpId, ${type.columns.map((c) => selectColumn(c)).join(", ")}
+     FROM dbo.${type.table} WHERE DumpId = @DumpId ORDER BY RowId`,
+    { DumpId: dump.DumpId },
+  );
+  await fillReceipts(recordset);
+  // The file keeps the template's own headings, so it can be uploaded again.
+  const columns = columnsOf(type).map((column, i) => ({
+    ...column,
+    heading: type.columns[i].heading,
+  }));
+  return succeeded({ columns, rows: recordset });
 }
 
 /** A short-lived link to the original file. */

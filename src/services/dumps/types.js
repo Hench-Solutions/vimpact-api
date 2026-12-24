@@ -151,6 +151,22 @@ const toColumns = (list) =>
     optional: kind.endsWith("?"),
   }));
 
+// BUSY's "List of Receipt Vouchers". The last three are for the accountant to
+// fill; whatever a file has there is replaced by what is found when viewed.
+const RECEIPT_COLUMNS = [
+  ["Date", "VoucherDate", "date!"],
+  ["Vch/Bill No", "BillNo", "text!"],
+  ["VIMP INV NO.", "InvoiceNo", "text"],
+  ["Account", "Account", "text!"],
+  ["Debit(Rs.)", "Debit", "money"],
+  ["Credit(Rs.)", "Credit", "money"],
+  ["LONG NARRATION", "Narration", "long"],
+  // Spelt as the client's template has it.
+  ["Paid Amoiunt in Bank", "PaidInBank", "text?"],
+  ["UTR NO.", "UtrNo", "text?"],
+  ["Diff", "Diff", "text?"],
+];
+
 /**
  * Table and column names here are the only text ever placed in the upload SQL.
  * Labels are the client's document names. `periodColumn`: the document's own
@@ -256,6 +272,26 @@ export const DUMP_TYPES = {
         ["GstAmount", 100],
       ],
     },
+  },
+  receipt: {
+    label: "Receipt Voucher",
+    table: "TrnDumpReceiptRow",
+    columns: toColumns(RECEIPT_COLUMNS),
+    search: ["BillNo", "InvoiceNo", "Account", "Narration"],
+    periodColumn: "VoucherDate",
+    // A voucher sent again replaces all of its earlier lines.
+    key: ["BillNo"],
+    vouchers: {
+      cells: 2,
+      totalRequired: true,
+      totalIn: "Account",
+      totals: [
+        ["Debit", 100],
+        ["Credit", 100],
+      ],
+    },
+    // Columns worked out when viewed, and shown as these kinds.
+    filled: { PaidInBank: "money", UtrNo: "text", Diff: "money" },
   },
 };
 

@@ -383,3 +383,50 @@ export function invoiceGrid({
     ...after,
   ];
 }
+
+export const RECEIPT_HEADERS = [
+  "Date",
+  "Vch/Bill No",
+  "VIMP INV NO.",
+  "Account",
+  "Debit(Rs.)",
+  "Credit(Rs.)",
+  "LONG NARRATION",
+  "Paid Amoiunt in Bank",
+  "UTR NO.",
+  "Diff",
+];
+
+/** One voucher: two invoices received, then the bank line with their total. */
+export const RECEIPT_LINES = [
+  [
+    serial(2026, 10, 3),
+    "RECP/1/26-27",
+    "VIJ/1/2026-27",
+    "FLIPKART TEST (ONE)",
+    0,
+    4000,
+    "TEST NARRATION",
+  ],
+  ["", "", "VIJ/2/2026-27", "FLIPKART TEST (TWO)", 0, 1000.25],
+  ["", "", "", "HDFC Bank A/C TEST", 5000.25, 0],
+];
+
+/** Laid out like BUSY's "List of Receipt Vouchers": title, headings, Total. */
+export const receiptGrid = (
+  lines = RECEIPT_LINES,
+  headers = RECEIPT_HEADERS,
+) => [
+  ["List of Receipt Vouchers"],
+  headers,
+  ...lines,
+  [],
+  [
+    "",
+    "",
+    "",
+    "Total",
+    lines.reduce((sum, line) => sum + line[4], 0),
+    lines.reduce((sum, line) => sum + line[5], 0),
+  ],
+];
