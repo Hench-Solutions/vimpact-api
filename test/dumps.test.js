@@ -1196,3 +1196,70 @@ describe("receipt vouchers: the three bank columns are filled when viewed", () =
     expect((await get(`/${bank.dumpId}/filled`)).code).not.toBe(200);
   });
 });
+
+describe("the clean tables the reconciliation reads", () => {
+  const all = (table) => db.db.query(`SELECT * FROM ${table}`).all();
+  /** Each clean table with the dump table it is filled from. */
+  const pairs = [
+    ["TrnNormGoodsReceipt", "TrnDumpGrnRow"],
+    ["TrnNormPayment", "TrnDumpPayoutRow"],
+    ["TrnNormReturn", "TrnDumpReturnRow"],
+  ];
+  const inStep = () => {
+    for (const [clean, dump] of pairs)
+      expect(
+        all(clean)
+          .map((r) => r.RowId)
+          .sort((a, b) => a - b),
+      ).toEqual(
+        db.db
+          .query(
+            `SELECT RowId FROM ${dump} WHERE IsActive = 1 AND DumpId IN
+            (SELECT DumpId FROM TrnDump WHERE IsActive = 1 AND Status = 'completed')
+            ORDER BY RowId`,
+          )
+          .all()
+          .map((r) => r.RowId),
+      );
+  };
+
+  test("hold one row per current row, through a replacement and a delete", async () => {
+    await upload("grn", grnFile(grnRow()));
+    expect(all("TrnNormGoodsReceipt")).toMatchObject([
+      { Source: "grn", Party: "Flipkart", ReceiptNo: "IRNTEST000000001" },
+    ]);
+    const later = await upload(
+      "grn",
+      grnFile(grnRow({ "IRN Status": "Rejected" })),
+    );
+    expect(all("TrnNormGoodsReceipt")).toMatchObject([
+      { DumpId: later.dumpId, ReceiptStatus: "Rejected" },
+    ]);
+    inStep();
+    await post({ Mode: "Delete", DumpId: later.dumpId });
+    expect(all("TrnNormGoodsReceipt")).toMatchObject([
+      { ReceiptStatus: "Completed" },
+    ]);
+    inStep();
+  });
+
+  test("hold invoices as one row each, without the returns", async () => {
+    const dump = await upload("invoice", workbook(invoiceGrid()));
+    await upload("return", workbook(returnGrid()));
+    await upload("payout", payoutFile(3));
+    await upload("bank", bankFile(), "statement.xls");
+    const bills = db.db
+      .query("SELECT DISTINCT BillNo FROM TrnDumpInvoiceRow ORDER BY BillNo")
+      .all();
+    expect(
+      all("TrnNormInvoice")
+        .map((r) => r.BillNo)
+        .sort(),
+    ).toEqual(bills.map((r) => r.BillNo));
+    expect(all("TrnNormBankCredit").every((r) => r.Deposit > 0)).toBe(true);
+    expect(all("TrnNormBankCredit").length).toBeGreaterThan(0);
+    inStep();
+    await post({ Mode: "Delete", DumpId: dump.dumpId });
+    expect(all("TrnNormInvoice")).toEqual([]);
+  });
+});

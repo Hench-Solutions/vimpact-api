@@ -253,7 +253,90 @@ CREATE TABLE dbo.TrnReconInvoice (
 
 ### Invoice reconciliation
 
-Built from the current rows of the five documents to the client's own Reconciliation sheet. Invoice amount is BUSY's `Amount` + 18% GST. What Flipkart holds back is the Hair Cut (partly paid); payments with no UTR are matched to the bank by day, and the gap (under 1%) is the payment partner's financing charge. The rows are kept in `TrnReconInvoice`; `TrnReconReport` records which files, day and code they came from. Nothing changed: the rows are served from the table (read and written compressed, so it is quick from a distance) and no file is read. Another day or day limit: rows with money received stay as they are, and only unpaid invoices are read and worked out (the bank statement is not read). A file added or deleted: all files are read, since a late return or correction can change a settled invoice; a fully paid one stays as stored while the fingerprint of its own data is the same. A deploy works everything out once. An upload prepares it in the background. Rows changed by hand in the database are not noticed: delete the `TrnReconReport` row afterwards. `TrnInvoiceRecon` is no longer used.
+Built from the current rows of the five documents (read from the clean tables above) to the client's own Reconciliation sheet. Invoice amount is BUSY's `Amount` + 18% GST. What Flipkart holds back is the Hair Cut (partly paid); payments with no UTR are matched to the bank by day, and the gap (under 1%) is the payment partner's financing charge. The rows are kept in `TrnReconInvoice`; `TrnReconReport` records which files, day and code they came from. Nothing changed: the rows are served from the table (read and written compressed, so it is quick from a distance) and no file is read. Another day or day limit: rows with money received stay as they are, and only unpaid invoices are read and worked out (the bank statement is not read). A file added or deleted: all files are read, since a late return or correction can change a settled invoice; a fully paid one stays as stored while the fingerprint of its own data is the same. A deploy works everything out once. An upload prepares it in the background. Rows changed by hand in the database are not noticed: delete the `TrnReconReport` row afterwards. `TrnInvoiceRecon` is no longer used.
+
+### Clean tables for the reconciliation
+
+The dump tables keep every column of each file. The reconciliation reads only the `TrnNorm*` tables: the fields it uses, under names that are not Flipkart's, with `Source` (the upload type) and, on receipts and payments, `Party`. Each save or delete of an upload fills that type's rows again in the same transaction (`src/services/reconciliation/normalise.js`). A party whose files have other columns gets its own dump table and a mapping there; its matching rules still have to be written.
+
+Create the tables, then fill them from the current dump rows, **before** the API that reads them is deployed:
+
+```sql
+CREATE TABLE dbo.TrnNormInvoice (
+  Source varchar(20) NOT NULL,
+  DumpId int NOT NULL,
+  BillNo nvarchar(200) NOT NULL,
+  InvoiceDate date NULL,
+  Party nvarchar(200) NULL,
+  PoNumber nvarchar(200) NULL,
+  DocketNo nvarchar(200) NULL,
+  Transporter nvarchar(200) NULL,
+  Quantity decimal(18,3) NULL,
+  Amount decimal(18,2) NULL,
+  CONSTRAINT PK_TrnNormInvoice PRIMARY KEY (Source, BillNo)
+);
+CREATE TABLE dbo.TrnNormGoodsReceipt (
+  Source varchar(20) NOT NULL,
+  DumpId int NOT NULL,
+  RowId bigint NOT NULL,
+  Party nvarchar(200) NOT NULL,
+  ReceiptNo nvarchar(200) NOT NULL,
+  ReceiptStatus nvarchar(200) NULL,
+  VendorBillNo nvarchar(200) NULL,
+  PartyInvoiceId nvarchar(200) NULL,
+  ReceiptDate date NULL,
+  InvoiceQuantity int NULL,
+  ReceivedQuantity int NULL,
+  RejectedQuantity int NULL,
+  RejectionReason nvarchar(1000) NULL,
+  InvoiceAmount decimal(18,2) NULL,
+  Warehouse nvarchar(200) NULL,
+  CONSTRAINT PK_TrnNormGoodsReceipt PRIMARY KEY (Source, RowId)
+);
+CREATE TABLE dbo.TrnNormPayment (
+  Source varchar(20) NOT NULL,
+  DumpId int NOT NULL,
+  RowId bigint NOT NULL,
+  Party nvarchar(200) NOT NULL,
+  InvoiceRef nvarchar(200) NOT NULL,
+  InvoiceType nvarchar(200) NULL,
+  InvoiceAmount decimal(18,2) NULL,
+  PartyInvoiceId nvarchar(200) NULL,
+  TdsAmount decimal(18,2) NULL,
+  PaymentAmount decimal(18,2) NULL,
+  PaymentDate date NULL,
+  UtrNumber nvarchar(200) NULL,
+  Charges decimal(18,2) NULL,
+  PaymentRef nvarchar(200) NOT NULL,
+  CONSTRAINT PK_TrnNormPayment PRIMARY KEY (Source, RowId)
+);
+CREATE TABLE dbo.TrnNormBankCredit (
+  Source varchar(20) NOT NULL,
+  DumpId int NOT NULL,
+  RowId bigint NOT NULL,
+  TxnDate date NOT NULL,
+  RefNo nvarchar(200) NULL,
+  Deposit decimal(18,2) NOT NULL,
+  CONSTRAINT PK_TrnNormBankCredit PRIMARY KEY (Source, RowId)
+);
+CREATE TABLE dbo.TrnNormReturn (
+  Source varchar(20) NOT NULL,
+  DumpId int NOT NULL,
+  RowId bigint NOT NULL,
+  ReturnNo nvarchar(200) NOT NULL,
+  SaleBillNo nvarchar(200) NOT NULL,
+  ReturnDate date NOT NULL,
+  Quantity decimal(18,3) NULL,
+  Amount decimal(18,2) NULL,
+  CONSTRAINT PK_TrnNormReturn PRIMARY KEY (Source, RowId)
+);
+```
+
+Filling is safe to repeat; run it again if a file was uploaded or deleted between filling and the deploy, then delete the `TrnReconReport` row:
+
+```bash
+bun -e 'const {execute}=await import("./src/db/index.js");const n=await import("./src/services/reconciliation/normalise.js");for(const type of Object.keys(n.NORMALISED))await execute(`SET XACT_ABORT ON; BEGIN TRAN; ${n.TAKE_TURNS} ${n.refreshSql(type)} COMMIT`);process.exit(0)'
+```
 
 ### Gate pass invoice check
 

@@ -8,6 +8,7 @@ import jwt from "jsonwebtoken";
 
 import { DUMP_TYPES } from "../src/services/dumps/types.js";
 import { COLUMNS } from "../src/services/reconciliation/build.js";
+import { NORMALISED } from "../src/services/reconciliation/normalise.js";
 import { PAGE_ROWS, ROLE_PAGE_ROWS, ROLE_ROWS } from "./rolesFixture.js";
 
 // Bun loads .env, so overwrite everything that could reach a real service.
@@ -85,6 +86,10 @@ export function reset() {
   for (const type of Object.values(DUMP_TYPES).filter((t) => t.columns))
     db.run(
       `CREATE TABLE ${type.table} (RowId INTEGER PRIMARY KEY AUTOINCREMENT, DumpId INTEGER NOT NULL, ExcelRow INTEGER NOT NULL, IsActive INTEGER NOT NULL DEFAULT 1, ReplacedBy INTEGER, ${type.columns.map((c) => `${c.name}${c.required ? " NOT NULL" : ""}`).join(", ")})`,
+    );
+  for (const { table, columns } of Object.values(NORMALISED))
+    db.run(
+      `CREATE TABLE ${table} (Source, ${columns.map(([name]) => name).join(", ")})`,
     );
   db.run(
     "CREATE TABLE TrnReconReport (ReportId INTEGER PRIMARY KEY, FilesKey TEXT, DayKey TEXT, Report TEXT)",

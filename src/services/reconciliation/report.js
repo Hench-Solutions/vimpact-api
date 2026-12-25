@@ -15,11 +15,6 @@ import {
 } from "./build.js";
 import { waitDays } from "./settings.js";
 
-/** Rows of uploads that count; a later upload's rows replace older ones. */
-const CURRENT =
-  "IsActive = 1 AND DumpId IN (SELECT DumpId FROM dbo.TrnDump WHERE IsActive = 1 AND Status = 'completed')";
-/** Invoices only: the sales file lists returns too, as SR- vouchers. */
-const NOT_RETURN = [CURRENT, "BillNo NOT LIKE 'SR-%'"];
 /** Statuses in the order the client's summary shows them; others follow. */
 const STATUS_ORDER = [
   "Awaiting IRN",
@@ -125,15 +120,13 @@ export function summary(list) {
     }));
 }
 
-/** One row per bill. Sales returns are their own document, so their SR- lines here are left out. */
-const loadInvoices = (where, params) =>
+/** One row per bill, oldest first. */
+const loadInvoices = (where = [], params) =>
   rows(
-    `SELECT BillNo, CONVERT(varchar(10), MIN(InvoiceDate), 23) AS InvoiceDate,
-       MIN(Particulars) AS Party, MIN(PoNumber) AS PoNumber,
-       MIN(DocketNo) AS DocketNo, MIN(Transporter) AS Transporter,
-       SUM(Quantity) AS Quantity, SUM(Amount) AS Amount
-     FROM dbo.TrnDumpInvoiceRow WHERE ${where.join(" AND ")}
-     GROUP BY BillNo ORDER BY MIN(InvoiceDate), BillNo`,
+    `SELECT BillNo, CONVERT(varchar(10), InvoiceDate, 23) AS InvoiceDate,
+       Party, PoNumber, DocketNo, Transporter, Quantity, Amount
+     FROM dbo.TrnNormInvoice${where.length ? ` WHERE ${where.join(" AND ")}` : ""}
+     ORDER BY InvoiceDate, BillNo`,
     params,
   );
 
@@ -146,31 +139,34 @@ async function loadDocuments({ unpaid = false } = {}) {
   // shortcut: all current rows are read; limit by period when a year of files makes it slow.
   const [irns, payments, bank, returns] = await Promise.all([
     rows(
-      `SELECT IrnId, IrnStatus, VendorInvoiceId, InvoiceId,
-         CONVERT(varchar(10), IrnCreatedAt, 23) AS IrnDate, InvoiceQuantity,
-         ReceivedQuantity, RejectedQuantity, RejectionReason, InvoiceAmount, WarehouseName
-       FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
+      `SELECT ReceiptNo AS IrnId, ReceiptStatus AS IrnStatus,
+         VendorBillNo AS VendorInvoiceId, PartyInvoiceId AS InvoiceId,
+         CONVERT(varchar(10), ReceiptDate, 23) AS IrnDate, InvoiceQuantity,
+         ReceivedQuantity, RejectedQuantity, RejectionReason, InvoiceAmount,
+         Warehouse AS WarehouseName
+       FROM dbo.TrnNormGoodsReceipt ORDER BY DumpId, RowId`,
     ),
     rows(
-      `SELECT InvoiceNumber, InvoiceType, InvoiceAmount, ErpId, TdsAmount,
-         PaymentAmount, CONVERT(varchar(10), PaymentDate, 23) AS PaymentDate,
-         UtrNumber, BankCharges, CheckNumber
-       FROM dbo.TrnDumpPayoutRow WHERE ${CURRENT}${
+      `SELECT InvoiceRef AS InvoiceNumber, InvoiceType, InvoiceAmount,
+         PartyInvoiceId AS ErpId, TdsAmount, PaymentAmount,
+         CONVERT(varchar(10), PaymentDate, 23) AS PaymentDate, UtrNumber,
+         Charges AS BankCharges, PaymentRef AS CheckNumber
+       FROM dbo.TrnNormPayment${
          unpaid ?
-           " AND (COALESCE(PaymentAmount, 0) = 0 OR InvoiceType = 'CREDIT')"
+           " WHERE COALESCE(PaymentAmount, 0) = 0 OR InvoiceType = 'CREDIT'"
          : ""
-       }`,
+       } ORDER BY DumpId, RowId`,
     ),
     unpaid ?
       []
     : rows(
         `SELECT CONVERT(varchar(10), TxnDate, 23) AS TxnDate, RefNo, Deposit
-         FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0`,
+         FROM dbo.TrnNormBankCredit ORDER BY DumpId, RowId`,
       ),
     rows(
-      `SELECT BillNo, SaleBillNo, Quantity, Amount,
+      `SELECT ReturnNo AS BillNo, SaleBillNo, Quantity, Amount,
          CONVERT(varchar(10), ReturnDate, 23) AS ReturnDate
-       FROM dbo.TrnDumpReturnRow WHERE ${CURRENT} ORDER BY ReturnDate, RowId`,
+       FROM dbo.TrnNormReturn ORDER BY ReturnDate, RowId`,
     ),
   ]);
   return { irns, payments, bank, returns };
@@ -180,12 +176,12 @@ async function loadDocuments({ unpaid = false } = {}) {
 async function filesUpTo() {
   const [irn, bank] = await Promise.all([
     queryFirst(
-      `SELECT CONVERT(varchar(10), MAX(IrnCreatedAt), 23) AS Day
-       FROM dbo.TrnDumpGrnRow WHERE ${CURRENT}`,
+      `SELECT CONVERT(varchar(10), MAX(ReceiptDate), 23) AS Day
+       FROM dbo.TrnNormGoodsReceipt`,
     ),
     queryFirst(
       `SELECT CONVERT(varchar(10), MAX(PeriodTo), 23) AS Day FROM dbo.TrnDump
-       WHERE DumpId IN (SELECT DumpId FROM dbo.TrnDumpBankRow WHERE ${CURRENT})`,
+       WHERE TypeKey = 'bank' AND IsActive = 1 AND Status = 'completed'`,
     ),
   ]);
   return { asOf: irn?.Day ?? null, bankUpTo: bank?.Day ?? null };
@@ -285,7 +281,7 @@ const storeUnpaid = (was, day, unpaid) =>
  */
 async function nextDay(kept, { day, days, today }) {
   const [invoices, documents] = await Promise.all([
-    loadInvoices([...NOT_RETURN, UNPAID]),
+    loadInvoices([UNPAID]),
     loadDocuments({ unpaid: true }),
   ]);
   const unpaid = reconcile({ invoices, ...documents, days, today });
@@ -321,7 +317,7 @@ async function currentReport() {
   }
 
   const [invoices, documents, upTo] = await Promise.all([
-    loadInvoices(NOT_RETURN),
+    loadInvoices(),
     loadDocuments(),
     filesUpTo(),
   ]);
@@ -354,10 +350,7 @@ export async function prepareReport() {
 
 /** The main parties in the uploaded invoices, without their locations. */
 export async function reconciliationParties() {
-  const found = await rows(
-    `SELECT DISTINCT Particulars AS Party
-     FROM dbo.TrnDumpInvoiceRow WHERE ${NOT_RETURN.join(" AND ")}`,
-  );
+  const found = await rows("SELECT DISTINCT Party FROM dbo.TrnNormInvoice");
   const names = new Set(found.map((r) => mainParty(r.Party)).filter(Boolean));
   return succeeded([...names].sort((a, b) => a.localeCompare(b)));
 }
@@ -366,7 +359,7 @@ export async function reconciliationParties() {
 export async function reconciliationWorking(bill) {
   const billNo = searchText(bill);
   if (!billNo) return refused("Choose an invoice.");
-  const [invoice] = await loadInvoices([CURRENT, "BillNo = @Bill"], {
+  const [invoice] = await loadInvoices(["BillNo = @Bill"], {
     Bill: billNo,
   });
   if (!invoice) return refused("That invoice is not in the uploaded files.");

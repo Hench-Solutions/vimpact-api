@@ -14,6 +14,20 @@ import { call } from "./fakeDb.js";
 
 // After fakeDb has swapped in the test environment.
 const { summary } = await import("../src/services/reconciliation/report.js");
+const { NORMALISED, refreshSql } =
+  await import("../src/services/reconciliation/normalise.js");
+
+/** Rows written straight into the dump tables reach the clean ones, as an upload would. */
+function sync() {
+  for (const type of Object.keys(NORMALISED))
+    for (const statement of refreshSql(type).replace(/dbo\./g, "").split(";"))
+      try {
+        if (statement.trim()) db.db.run(statement);
+      } catch (err) {
+        // A test that drops a clean table to show it is not read.
+        if (!/no such table/.test(err.message)) throw err;
+      }
+}
 
 const invoice = (n, over) => ({
   BillNo: `VIJ/${n}/2026-27`,
@@ -581,8 +595,10 @@ describe("POST /Report/reconciliation", () => {
   beforeAll(() => setSystemTime(new Date("2026-11-05T06:00:00Z")));
   afterAll(() => setSystemTime());
   beforeEach(() => db.reset());
-  const ask = (body, as = 1) =>
-    call("/Report/reconciliation", { as, method: "POST", body });
+  const ask = (body, as = 1) => {
+    sync();
+    return call("/Report/reconciliation", { as, method: "POST", body });
+  };
   const dump = (type) =>
     db.db
       .query(
@@ -679,7 +695,7 @@ describe("POST /Report/reconciliation", () => {
   test("a party chosen from the list narrows the report and its summary", async () => {
     bill(1, 100);
     bill(2, 100);
-    const parties = (as) => call("/Report/parties", { as });
+    const parties = (as) => (sync(), call("/Report/parties", { as }));
     expect((await parties(1)).obj).toEqual(["Flipkart", "OTHER LTD"]);
     expect((await parties(2)).status).toBe(403);
     const { rows, counts } = (await ask({ party: "Flipkart" })).obj;
@@ -935,7 +951,7 @@ describe("POST /Report/reconciliation", () => {
     deposit(1);
     await statuses();
     mark(1);
-    db.db.run("DROP TABLE TrnDumpBankRow");
+    db.db.run("DROP TABLE TrnNormBankCredit");
     try {
       at("2026-11-25");
       expect(await statuses()).toEqual([
@@ -1057,8 +1073,10 @@ describe("POST /Report/reconciliation", () => {
     bill(1, 100);
     paid(1);
     deposit(1);
-    const ask2 = (body, as = 1) =>
-      call("/Report/reconciliation/working", { as, method: "POST", body });
+    const ask2 = (body, as = 1) => (
+      sync(),
+      call("/Report/reconciliation/working", { as, method: "POST", body })
+    );
     const ok = (await ask2({ bill: "VIJ/1/2026-27" })).obj;
     expect(ok).toMatchObject({
       status: "Fully paid (UTR Received)",

@@ -7,6 +7,11 @@ import { bulkInsert, execute, queryFirst } from "../../db/index.js";
 import { MSG_DELETED, MSG_SAVED } from "../../utils/constants.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { recheckPasses } from "../gatePass/verify.js";
+import {
+  NORMALISED,
+  refreshSql,
+  TAKE_TURNS,
+} from "../reconciliation/normalise.js";
 import { prepareReport } from "../reconciliation/report.js";
 import { getStorage } from "../storage/index.js";
 import {
@@ -175,6 +180,7 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
   const result = await queryFirst(
     `SET XACT_ABORT ON;
      BEGIN TRAN;
+     ${TAKE_TURNS}
      -- The same file may be sent again; only its newest upload keeps the hash.
      UPDATE dbo.TrnDump SET FileHash = NULL
      WHERE TypeKey = @TypeKey AND FileHash = @FileHash AND IsActive = 1
@@ -193,6 +199,7 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
            AND o.DumpId IN (${LIVE_DUMPS}))
        AND EXISTS (SELECT 1 FROM dbo.TrnDump WHERE DumpId = @DumpId
          AND Attempt = @Attempt AND Status = 'completed');
+     ${refreshSql(dump.TypeKey)}
      COMMIT;
      SELECT COUNT(*) AS Changed FROM dbo.TrnDump
      WHERE DumpId = @DumpId AND Attempt = @Attempt AND Status = 'completed'`,
@@ -212,12 +219,6 @@ async function publish(type, dump, attempt, { hash, size, rows, summary }) {
   );
   return !!result?.Changed;
 }
-
-/** The files the reconciliation is worked out from. */
-const feedsReconciliation = (type) =>
-  ["bank", "grn", "payout", "invoice", "return"].some(
-    (key) => type === readyType(key),
-  );
 
 /** Reads the stored file and saves all of its rows, or none of them. */
 async function processDump(dump, attempt) {
@@ -247,7 +248,7 @@ async function processDump(dump, attempt) {
       if (await findDump(dump.DumpId)) await fail(dump, attempt, SAVE_BROKE);
       else await clearRows(type, dump.DumpId); // deleted while saving
     } else {
-      if (feedsReconciliation(type)) await prepareReport();
+      if (NORMALISED[dump.TypeKey]) await prepareReport();
       if (type === readyType("purchase")) await recheckPasses();
     }
   } catch (err) {
@@ -321,6 +322,7 @@ export async function deleteDump(userId, value) {
   const changed = await queryFirst(
     `SET XACT_ABORT ON;
      BEGIN TRAN;
+     ${TAKE_TURNS}
      UPDATE dbo.${type.table} SET ReplacedBy = (SELECT MAX(live.DumpId) ${holder})
      WHERE ${mine} AND EXISTS (SELECT 1 ${holder});
      UPDATE dbo.${type.table} SET IsActive = 1, ReplacedBy = NULL
@@ -328,6 +330,7 @@ export async function deleteDump(userId, value) {
      UPDATE dbo.TrnDump SET IsActive = 0, DeletedBy = @UserId, DeletedAt = GETDATE()
      WHERE DumpId = @DumpId AND IsActive = 1;
      SELECT @@ROWCOUNT AS Changed;
+     ${refreshSql(dump.TypeKey)}
      COMMIT`,
     { DumpId: dump.DumpId, UserId: userId },
   );
