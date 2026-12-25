@@ -13,7 +13,14 @@ export async function deleteGatePass(gatePassId, guardId) {
     `SELECT FilePath FROM dbo.TrnGatePassPhoto WHERE GatePassId = @GatePassId AND IsActive = 1`,
     { GatePassId: gatePassId },
   );
-  const storage = getStorage();
+  const storage = getStorage(); // before changing anything, so a setup problem stops here
+  const rows = await execute(
+    `UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE GatePassId = @GatePassId;
+     UPDATE dbo.TrnGatePass SET IsActive = 0 WHERE GatePassId = @GatePassId;`,
+    { GatePassId: gatePassId },
+  );
+
+  // Files last: if the update had failed, the pass would still need them.
   for (const row of photos.recordset || []) {
     if (row.FilePath) {
       try {
@@ -23,12 +30,6 @@ export async function deleteGatePass(gatePassId, guardId) {
       }
     }
   }
-
-  const rows = await execute(
-    `UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE GatePassId = @GatePassId;
-     UPDATE dbo.TrnGatePass SET IsActive = 0 WHERE GatePassId = @GatePassId;`,
-    { GatePassId: gatePassId },
-  );
 
   return rows > 0 ?
       succeeded(null, MSG_DELETED)

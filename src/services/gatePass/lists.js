@@ -68,11 +68,11 @@ async function toListItems(rows = []) {
   );
 }
 
-/** Every saved pass, newest first: one guard's history, or everyone's. */
-async function listPasses(guardId = null) {
+/** One guard's saved passes, newest first. */
+async function listPasses(guardId) {
   const result = await query(
     `SELECT ${LIST_COLUMNS} ${LIST_FROM}
-     WHERE gp.IsActive = 1 AND (@GuardId IS NULL OR gp.GuardId = @GuardId)
+     WHERE gp.IsActive = 1 AND gp.GuardId = @GuardId
      ORDER BY gp.CreatedAt DESC`,
     { GuardId: guardId },
   );
@@ -80,7 +80,6 @@ async function listPasses(guardId = null) {
 }
 
 export const listByGuard = (guardId) => listPasses(guardId);
-export const listAll = () => listPasses();
 
 /**
  * One page of saved passes, newest first.

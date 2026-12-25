@@ -123,25 +123,6 @@ export function createS3Storage() {
         { expiresIn: expiresInSeconds },
       );
     },
-    async writePhoto(gatePassNo, fileName, bytes) {
-      const safeNo = String(gatePassNo).replace(/[/\\]/g, "");
-      const safeName = String(fileName).replace(/[/\\]/g, "");
-      if (!safeNo || !safeName) {
-        throw Object.assign(new Error("Invalid photo path"), {
-          code: "ENOENT",
-        });
-      }
-      const relativePath = `/${prefix}/${safeNo}/${safeName}`;
-      await client.send(
-        new PutObjectCommand({
-          Bucket: bucket,
-          Key: keyFromPath(relativePath),
-          Body: Buffer.from(bytes),
-          ContentType: contentTypeFor(safeName),
-        }),
-      );
-      return relativePath;
-    },
     /** True when a non-empty file is really there. */
     async exists(relativePath) {
       try {

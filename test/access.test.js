@@ -4,11 +4,11 @@ import jwt from "jsonwebtoken";
 import * as db from "./fakeDb.js";
 import { call, tokenFor } from "./fakeDb.js";
 
-const { hashPassword } = await import("../src/utils/crypto.js");
-beforeEach(() => {
+const { hashSecret } = await import("../src/utils/crypto.js");
+beforeEach(async () => {
   db.reset();
   db.db.run("UPDATE MstUser SET PasswordHash = ? WHERE UserId = 1", [
-    hashPassword("admin", "pw"),
+    await hashSecret("admin", "pw"),
   ]);
 });
 

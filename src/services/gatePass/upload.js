@@ -1,6 +1,4 @@
 // Creating a pass: reserve a number, take the photos, then publish.
-import path from "node:path";
-
 import { config } from "../../config/index.js";
 import { execute, queryFirst } from "../../db/index.js";
 import { MSG_SAVED } from "../../utils/constants.js";
@@ -10,7 +8,8 @@ import { getPass, ownPass } from "./ownership.js";
 
 async function createGatePassRow(guardId) {
   const sql = `
-    DECLARE @Today DATE = CAST(GETDATE() AS DATE);
+    -- India's date: the database clock is UTC, 5.5 hours behind.
+    DECLARE @Today DATE = CAST(DATEADD(minute, 330, GETUTCDATE()) AS DATE);
     DECLARE @Seq INT;
     DECLARE @SeqTable TABLE (LastNo INT);
 
@@ -140,25 +139,4 @@ export async function completeGatePass(gatePassId, guardId, photos = []) {
 
   await publishPass(gatePassId, [...new Set(paths)]);
   return saved;
-}
-
-export async function submitGatePass(guardId, photos) {
-  const files = photos.filter((photo) => photo.size > 0);
-  if (!files.length || files.length !== photos.length)
-    return refused("A gate pass needs at least one photo.");
-
-  const storage = getStorage();
-  const { gatePassId, gatePassNo } = await createGatePassRow(guardId);
-
-  // If storing any photo fails, the pass is never published.
-  const paths = [];
-  for (const [i, photo] of files.entries()) {
-    const ext = path.extname(photo.originalname || "") || ".jpg";
-    paths.push(
-      await storage.writePhoto(gatePassNo, `${i + 1}${ext}`, photo.buffer),
-    );
-  }
-  await publishPass(gatePassId, paths);
-
-  return succeeded({ gatePassId, gatePassNo, status: "queued" }, MSG_SAVED);
 }

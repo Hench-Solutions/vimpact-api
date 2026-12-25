@@ -62,6 +62,79 @@ const query = (name, schema, description) => ({
   description,
 });
 
+const idParam = {
+  name: "id",
+  in: "path",
+  required: true,
+  schema: { type: "integer" },
+};
+
+/** A signed-in route with the plain envelope as its reply. */
+const route = (tag, summary, { params, body } = {}) => ({
+  tags: [tag],
+  summary,
+  ...secured,
+  ...(params && { parameters: params }),
+  ...(body && {
+    requestBody: { required: true, content: json({ type: "object" }, body) },
+  }),
+  responses: { 200: okBody(nullable({})), ...errorResponses },
+});
+
+const get = (...args) => ({ get: route(...args) });
+const post = (...args) => ({ post: route(...args) });
+
+const otherPaths = {
+  "/GatePass/purchases": post(
+    "GatePass",
+    "Purchase vouchers that could be a gate pass's invoice",
+    { body: { InvoiceNo: "INV-001", VendorName: "Acme" } },
+  ),
+  "/Dump/types": get("Dump", "The kinds of file that can be uploaded"),
+  "/Dump/list": get("Dump", "Upload history, one page"),
+  "/Dump/records": get("Dump", "One document's records across all uploads"),
+  "/Dump/{id}": get("Dump", "One upload", { params: [idParam] }),
+  "/Dump/{id}/rows": get("Dump", "One upload's rows", { params: [idParam] }),
+  "/Dump/{id}/filled": get("Dump", "Receipt voucher rows with bank columns", {
+    params: [idParam],
+  }),
+  "/Dump/{id}/file": get("Dump", "A short-lived link to the uploaded file", {
+    params: [idParam],
+  }),
+  "/Dump": post("Dump", "Initiate | Complete | Retry | Cancel | Delete", {
+    body: {
+      Mode: "Initiate",
+      TypeKey: "invoice",
+      FileName: "a.xlsx",
+      Size: 1024,
+    },
+  }),
+  "/Label/invoices": get("Label", "Item lines of invoices between two days"),
+  "/Label/upload/{id}": get("Label", "How a file saved from labels is doing", {
+    params: [idParam],
+  }),
+  "/Label/upload": post("Label", "Initiate | Complete | Cancel", {
+    body: { Mode: "Initiate", FileName: "a.xlsx", Size: 1024 },
+  }),
+  "/Report/reconciliation": post(
+    "Report",
+    "The reconciliation, filtered (reply is gzipped)",
+    { body: { from: "2026-04-01", party: "" } },
+  ),
+  "/Report/reconciliation/working": post(
+    "Report",
+    "The sums behind one invoice's status",
+    { body: { bill: "INV/1" } },
+  ),
+  "/Report/parties": get("Report", "The main parties"),
+  "/Report/settings": {
+    ...get("Report", "Days before a wait is pending or due"),
+    ...post("Report", "Save those days", {
+      body: { irnDays: 12, paymentDays: 7 },
+    }),
+  },
+};
+
 export const openApiSpec = {
   openapi: "3.0.1",
   info: {
@@ -77,6 +150,9 @@ export const openApiSpec = {
     { name: "Me", description: "The signed-in office user" },
     { name: "Dashboard", description: "Counts and recent gate passes" },
     { name: "GatePass", description: "Gate passes, photos, OCR and invoices" },
+    { name: "Dump", description: "Excel uploads and their rows" },
+    { name: "Label", description: "Label printing" },
+    { name: "Report", description: "Invoice reconciliation" },
   ],
   components: {
     securitySchemes: {
@@ -214,9 +290,9 @@ export const openApiSpec = {
     "/Auth": {
       post: {
         tags: ["Auth"],
-        summary: "Guard sign-in: ValidateMobile | SetPin | VerifyPin",
+        summary: "Guard sign-in: ValidateMobile | VerifyPin",
         description:
-          "ValidateMobile checks the number and says whether a PIN is set. SetPin (first time only) and VerifyPin return a token. Mobile is 10 digits; Pin is 4 digits.",
+          "ValidateMobile checks the number; VerifyPin returns a token. The office sets PINs (/User). Five wrong tries lock the account for 15 minutes. Mobile is 10 digits; Pin is 4 digits.",
         ...publicRoute,
         requestBody: {
           required: true,
@@ -227,7 +303,7 @@ export const openApiSpec = {
               properties: {
                 Mode: {
                   type: "string",
-                  enum: ["ValidateMobile", "SetPin", "VerifyPin"],
+                  enum: ["ValidateMobile", "VerifyPin"],
                 },
                 Mobile: {
                   type: "string",
@@ -238,7 +314,7 @@ export const openApiSpec = {
                   type: "string",
                   pattern: "^\\d{4}$",
                   example: "1234",
-                  description: "Required for SetPin and VerifyPin",
+                  description: "Required for VerifyPin",
                 },
               },
             },
@@ -262,7 +338,7 @@ export const openApiSpec = {
                 ref("GuardSession"),
               ],
             },
-            "ValidateMobile returns guard + hasPin; SetPin/VerifyPin return a token",
+            "ValidateMobile returns the guard; VerifyPin returns a token",
           ),
           ...errorResponses,
         },
@@ -273,7 +349,7 @@ export const openApiSpec = {
         tags: ["User"],
         summary: "Add | Update | SetActive | ResetPin | Login",
         description:
-          "Login is public and returns a token plus the user's access; every other Mode needs a token with the Users page. Required fields by Mode — Login: Username, Password. Add: Name, Mobile, Role (+ Username/Password for office roles). Update: UserId plus the Add fields. SetActive: UserId, IsActive (cannot deactivate yourself or the last active Admin). ResetPin: UserId (guards only).",
+          "Login is public and returns a token plus the user's access; every other Mode needs a token with the Users page. Required fields by Mode — Login: Username, Password. Add: Name, Mobile, Role (+ Username/Password for office roles). Update: UserId plus the Add fields. SetActive: UserId, IsActive (cannot deactivate yourself or the last active Admin). ResetPin: UserId, Pin (guards only; sets a new PIN). A new guard, or a guard's new mobile, needs Pin on Add/Update. Five wrong login tries lock an account for 15 minutes.",
         security: [{ Bearer: [] }, {}],
         requestBody: {
           required: true,
@@ -295,6 +371,7 @@ export const openApiSpec = {
                 Email: { type: "string" },
                 Username: { type: "string" },
                 Password: { type: "string", format: "password" },
+                Pin: { type: "string", pattern: "^\\d{4}$" },
                 IsActive: { type: "boolean" },
               },
             },
@@ -485,9 +562,9 @@ export const openApiSpec = {
       post: {
         tags: ["GatePass"],
         summary:
-          "Guard: InitiateUpload | CompleteUpload | Add | Delete | DeletePhoto",
+          "Guard: InitiateUpload | CompleteUpload | Delete | DeletePhoto",
         description:
-          "InitiateUpload (PhotoCount 1-20, optional GatePassId to retry) returns presigned upload URLs; upload the JPEGs, then CompleteUpload with the relativePath of each. Add is the older direct upload: multipart/form-data with Photos files. Delete needs GatePassId; DeletePhoto needs GatePassId and PhotoId.",
+          "InitiateUpload (PhotoCount 1-20, optional GatePassId to retry) returns presigned upload URLs; upload the JPEGs, then CompleteUpload with the relativePath of each. Delete needs GatePassId; DeletePhoto needs GatePassId and PhotoId.",
         ...secured,
         requestBody: {
           required: true,
@@ -518,20 +595,6 @@ export const openApiSpec = {
                 },
               },
               example: { Mode: "InitiateUpload", PhotoCount: 2 },
-            },
-            "multipart/form-data": {
-              schema: {
-                type: "object",
-                required: ["Mode", "Photos"],
-                properties: {
-                  Mode: { type: "string", enum: ["Add"] },
-                  Photos: {
-                    type: "array",
-                    items: { type: "string", format: "binary" },
-                    description: "Up to 20 files, 50 MB each",
-                  },
-                },
-              },
             },
           },
         },
@@ -582,15 +645,10 @@ export const openApiSpec = {
       get: {
         tags: ["GatePass"],
         summary: "Gate passes (office)",
-        description:
-          "Without `page` the whole list is returned as an array; with `page` one page is returned as { items, total, page, pageSize }.",
+        description: "One page at a time: { items, total, page, pageSize }.",
         ...secured,
         parameters: [
-          query(
-            "page",
-            { type: "integer", minimum: 1 },
-            "Switches to the paged reply",
-          ),
+          query("page", { type: "integer", minimum: 1 }, "Page number, from 1"),
           query("pageSize", {
             type: "integer",
             minimum: 1,
@@ -624,13 +682,7 @@ export const openApiSpec = {
           ),
         ],
         responses: {
-          200: okBody({
-            oneOf: [
-              { type: "array", items: ref("GatePassItem") },
-              ref("GatePassPage"),
-            ],
-          }),
-          ...noRecords,
+          200: okBody(ref("GatePassPage")),
           401: errorResponses[401],
           403: errorResponses[403],
         },
@@ -726,5 +778,6 @@ export const openApiSpec = {
         responses: { 200: bodyless, ...errorResponses },
       },
     },
+    ...otherPaths,
   },
 };

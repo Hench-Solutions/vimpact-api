@@ -10,7 +10,7 @@
   "scripts": {
     "start": "bun src/server.js",
     "dev": "bun --watch src/server.js",
-    "vercel-build": "echo 'No build step required'",
+    "vercel-build": "bun test",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "fmt": "prettier --write \"**/*.{js,jsx,mjs,json,css,md}\" --cache",
@@ -30,7 +30,6 @@
     "express": "^5.3.0",
     "jsonwebtoken": "^9.0.3",
     "mssql": "^12.8.3",
-    "multer": "^2.5.0",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {

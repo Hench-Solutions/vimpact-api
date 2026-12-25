@@ -101,10 +101,6 @@ describe("paged gate pass list", () => {
   test("can show only passes still waiting for invoice details", async () => {
     expect((await list("?page=1&pending=1")).total).toBe(20);
   });
-
-  test("without a page it still returns the whole list, as older office apps expect", async () => {
-    expect(await list("")).toHaveLength(25);
-  });
 });
 
 describe("one gate pass", () => {

@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib";
+
 import { Router } from "express";
 
 import { requirePage } from "../middleware/auth.js";
@@ -13,44 +15,36 @@ import { ok, sendEnvelope } from "../utils/response.js";
 const router = Router();
 router.use(requirePage(PAGES.reconciliation));
 
-router.post("/reconciliation", async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await reconciliation(req.body ?? {}));
-  } catch (err) {
-    return next(err);
-  }
+/** The one reply that grows with the data; Vercel refuses replies over 4.5 MB. */
+function compressed(req, res, next) {
+  const plain = res.json.bind(res);
+  res.json = (body) => {
+    res.vary("Accept-Encoding");
+    if (!req.acceptsEncodings("gzip")) return plain(body);
+    res.set("Content-Encoding", "gzip").type("json");
+    return res.send(gzipSync(JSON.stringify(body)));
+  };
+  next();
+}
+
+router.post("/reconciliation", compressed, async (req, res) => {
+  return sendEnvelope(res, await reconciliation(req.body ?? {}));
 });
 
-router.post("/reconciliation/working", async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await reconciliationWorking(req.body?.bill));
-  } catch (err) {
-    return next(err);
-  }
+router.post("/reconciliation/working", async (req, res) => {
+  return sendEnvelope(res, await reconciliationWorking(req.body?.bill));
 });
 
-router.get("/parties", async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await reconciliationParties());
-  } catch (err) {
-    return next(err);
-  }
+router.get("/parties", async (req, res) => {
+  return sendEnvelope(res, await reconciliationParties());
 });
 
-router.get("/settings", async (req, res, next) => {
-  try {
-    return ok(res, await waitDays());
-  } catch (err) {
-    return next(err);
-  }
+router.get("/settings", async (req, res) => {
+  return ok(res, await waitDays());
 });
 
-router.post("/settings", async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await saveWaitDays(req.body, req.user.userId));
-  } catch (err) {
-    return next(err);
-  }
+router.post("/settings", async (req, res) => {
+  return sendEnvelope(res, await saveWaitDays(req.body, req.user.userId));
 });
 
 export default router;

@@ -22,48 +22,40 @@ const usersPageUnlessLogin = (req, res, next) =>
     next()
   : usersPage(req, res, next);
 
-router.post("/", usersPageUnlessLogin, async (req, res, next) => {
-  try {
-    const body = normalizeUserBody(req.body || {});
-    if (body.Mode === "Login") {
-      return sendEnvelope(res, await loginUser(body.Username, body.Password));
-    }
-    const refusal = await superAdminRefusal(body, req.user);
-    if (refusal) return sendEnvelope(res, refused(refusal));
-    if (body.Mode === "Add") {
-      return sendEnvelope(res, await addUser(body));
-    }
-    if (body.Mode === "Update") {
-      return sendEnvelope(res, await updateUser(body));
-    }
-    if (body.Mode === "ResetPin") {
-      return sendEnvelope(res, await resetPin(body));
-    }
-    if (body.Mode === "SetActive") {
-      // Who is acting comes from the token, never from the request body.
-      return sendEnvelope(
-        res,
-        await setUserActive({ ...body, ActingUserId: req.user.userId }),
-      );
-    }
+router.post("/", usersPageUnlessLogin, async (req, res) => {
+  const body = normalizeUserBody(req.body || {});
+  if (body.Mode === "Login") {
+    return sendEnvelope(res, await loginUser(body.Username, body.Password));
+  }
+  const refusal = await superAdminRefusal(body, req.user);
+  if (refusal) return sendEnvelope(res, refused(refusal));
+  if (body.Mode === "Add") {
+    return sendEnvelope(res, await addUser(body));
+  }
+  if (body.Mode === "Update") {
+    return sendEnvelope(res, await updateUser(body));
+  }
+  if (body.Mode === "ResetPin") {
+    return sendEnvelope(res, await resetPin(body));
+  }
+  if (body.Mode === "SetActive") {
+    // Who is acting comes from the token, never from the request body.
     return sendEnvelope(
       res,
-      refused(
-        `Unknown Mode '${body.Mode}'. Expected Add, Update, SetActive, ResetPin or Login.`,
-        644,
-      ),
+      await setUserActive({ ...body, ActingUserId: req.user.userId }),
     );
-  } catch (err) {
-    return next(err);
   }
+  return sendEnvelope(
+    res,
+    refused(
+      `Unknown Mode '${body.Mode}'. Expected Add, Update, SetActive, ResetPin or Login.`,
+      644,
+    ),
+  );
 });
 
-router.get("/list", usersPage, async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await listUsers(req.user));
-  } catch (err) {
-    return next(err);
-  }
+router.get("/list", usersPage, async (req, res) => {
+  return sendEnvelope(res, await listUsers(req.user));
 });
 
 function normalizeUserBody(raw) {
@@ -78,6 +70,7 @@ function normalizeUserBody(raw) {
     Email: raw.Email ?? raw.email,
     Username: raw.Username ?? raw.username,
     Password: raw.Password ?? raw.password,
+    Pin: raw.Pin ?? raw.pin,
     IsActive: raw.IsActive ?? raw.isActive,
   };
 }

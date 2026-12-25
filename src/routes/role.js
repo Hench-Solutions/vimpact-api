@@ -18,12 +18,8 @@ const readRoles = requireAuth((access) =>
   access.pages.some((p) => p.key === PAGES.roles || p.key === PAGES.users),
 );
 
-const handle = (action) => async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await action(req.body || {}, req.user));
-  } catch (err) {
-    return next(err);
-  }
+const handle = (action) => async (req, res) => {
+  return sendEnvelope(res, await action(req.body || {}, req.user));
 };
 
 router.get(

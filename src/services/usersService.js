@@ -8,11 +8,12 @@ import {
   UNAUTHORIZED,
   VALIDATION_ERROR,
 } from "../utils/constants.js";
-import { hashPassword } from "../utils/crypto.js";
+import { hashSecret, isOldHash, secretMatches } from "../utils/crypto.js";
 import { listed, refused, succeeded } from "../utils/response.js";
 import { signToken } from "../utils/token.js";
 import { getAccess, toClientAccess } from "./accessService.js";
 import { getRole, isSuperAdmin } from "./roleService.js";
+import { claimTry, clearTries, LOCKED_MESSAGE } from "./signInLimit.js";
 
 async function mobileExists(mobile, excludingUserId) {
   const row = await queryFirst(
@@ -88,6 +89,39 @@ const TEXT_FIELDS = [
   ["Email", "Email", 100],
   ["Username", "Username", 50],
 ];
+
+const isPin = (value) => /^\d{4}$/.test(String(value ?? ""));
+const PIN_NEEDED = "Enter a 4-digit PIN for this guard.";
+
+/** A guard needs a PIN when new to the job or given a new mobile. */
+async function pinError(body, role, userId) {
+  if (role.appType !== GUARD_APP) return null;
+  if (body.Pin != null && body.Pin !== "")
+    return isPin(body.Pin) ? null : PIN_NEEDED;
+  if (userId == null) return PIN_NEEDED;
+  const user = await queryFirst(
+    "SELECT Mobile, PinHash FROM dbo.MstUser WHERE UserId = @UserId",
+    { UserId: userId },
+  );
+  return user && (!user.PinHash || user.Mobile !== String(body.Mobile).trim()) ?
+      PIN_NEEDED
+    : null;
+}
+
+/** New hashes for whatever secret this save carries; null keeps the stored one. */
+async function secretHashes(body, role) {
+  const guard = role.appType === GUARD_APP;
+  return {
+    PinHash:
+      guard && isPin(body.Pin) ?
+        await hashSecret(String(body.Mobile).trim(), String(body.Pin))
+      : null,
+    PasswordHash:
+      !guard && String(body.Password ?? "").trim() ?
+        await hashSecret(normalizedUsername(body, role), body.Password)
+      : null,
+  };
+}
 
 function textError(body) {
   for (const [field, label, max] of TEXT_FIELDS) {
@@ -217,16 +251,15 @@ export async function addUser(body) {
   if (loginError) {
     return refused(loginError, VALIDATION_ERROR);
   }
+  const noPin = await pinError(body, role, null);
+  if (noPin) return refused(noPin, VALIDATION_ERROR);
 
-  const passwordHash = hashPassword(
-    normalizedUsername(body, role) ?? body.Username,
-    body.Password,
-  );
+  const hashes = await secretHashes(body, role);
   const insert = () =>
     executeScalar(
-      `INSERT INTO dbo.MstUser (Name, Mobile, Role, GateName, Designation, Email, Username, PasswordHash, IsActive, CreatedAt)
+      `INSERT INTO dbo.MstUser (Name, Mobile, Role, GateName, Designation, Email, Username, PasswordHash, PinHash, IsActive, CreatedAt)
      OUTPUT INSERTED.UserId
-     VALUES (@Name, @Mobile, @Role, @GateName, @Designation, @Email, @Username, @PasswordHash, 1, GETDATE());`,
+     VALUES (@Name, @Mobile, @Role, @GateName, @Designation, @Email, @Username, @PasswordHash, @PinHash, 1, GETDATE());`,
       {
         Name: String(body.Name).trim(),
         Mobile: String(body.Mobile).trim(),
@@ -235,7 +268,7 @@ export async function addUser(body) {
         Designation: body.Designation?.trim() ?? null,
         Email: body.Email?.trim() ?? null,
         Username: normalizedUsername(body, role),
-        PasswordHash: passwordHash,
+        ...hashes,
       },
     );
   const { value: userId, error: duplicate } = await orDuplicate(
@@ -252,29 +285,24 @@ export async function addUser(body) {
 }
 
 export async function updateUser(body) {
-  if (body.UserId == null) {
-    return refused("UserId is required for Update.");
+  if (!Number.isInteger(Number(body.UserId)) || Number(body.UserId) <= 0) {
+    return refused("UserId is required for Update.", VALIDATION_ERROR);
   }
 
   const role = await getRole(body.Role);
   const error = await validateFields(body, role, body.UserId);
   if (error) {
-    return refused(error);
+    return refused(error, VALIDATION_ERROR);
   }
   const loginError =
     (await validateLoginFields(body, role, body.UserId, false)) ??
-    (await passwordNeededForRename(body, role));
+    (await passwordNeededForRename(body, role)) ??
+    (await pinError(body, role, body.UserId));
   if (loginError) {
-    return refused(loginError);
+    return refused(loginError, VALIDATION_ERROR);
   }
 
-  const passwordHash =
-    !body.Password || !String(body.Password).trim() ?
-      null
-    : hashPassword(
-        normalizedUsername(body, role) ?? body.Username,
-        body.Password,
-      );
+  const hashes = await secretHashes(body, role);
 
   // Only a move away from Admin can take the last one.
   const save = role.key === ADMIN_ROLE ? execute : writeKeepingAnAdmin;
@@ -282,7 +310,10 @@ export async function updateUser(body) {
     save(
       `UPDATE dbo.MstUser
      -- The PIN hash includes the mobile, so a new mobile needs a new PIN.
-     SET PinHash = CASE WHEN Mobile = @Mobile THEN PinHash ELSE NULL END,
+     SET PinHash = COALESCE(@PinHash, CASE WHEN Mobile = @Mobile THEN PinHash END),
+         -- A new PIN or password also lifts a lock.
+         FailedLogins = CASE WHEN COALESCE(@PinHash, @PasswordHash) IS NULL THEN FailedLogins ELSE 0 END,
+         LockedUntil = CASE WHEN COALESCE(@PinHash, @PasswordHash) IS NULL THEN LockedUntil END,
          Name = @Name, Mobile = @Mobile, Role = @Role, GateName = @GateName,
          Designation = @Designation, Email = @Email, Username = @Username,
          PasswordHash = COALESCE(@PasswordHash, PasswordHash)
@@ -296,7 +327,7 @@ export async function updateUser(body) {
         Designation: body.Designation?.trim() ?? null,
         Email: body.Email?.trim() ?? null,
         Username: normalizedUsername(body, role),
-        PasswordHash: passwordHash,
+        ...hashes,
       },
     );
   const { value: rows, error: duplicate } = await orDuplicate(
@@ -317,19 +348,29 @@ export async function updateUser(body) {
   return rows > 0 ? succeeded(null, MSG_SAVED) : refused("User not found.");
 }
 
-/** Clear a guard's PIN; the guard sets a new one at the next sign-in. */
+/** The office gives a guard a new PIN, which also lifts a lock. */
 export async function resetPin(body) {
+  if (!isPin(body.Pin)) return refused(PIN_NEEDED, VALIDATION_ERROR);
   const userId = Number(body.UserId);
-  const rows =
+  const guard =
     Number.isInteger(userId) && userId > 0 ?
-      await execute(
-        `UPDATE dbo.MstUser SET PinHash = NULL
+      await queryFirst(
+        `SELECT Mobile FROM dbo.MstUser
          WHERE UserId = @UserId
            AND Role IN (SELECT RoleKey FROM dbo.MstRole WHERE AppType = @AppType)`,
         { UserId: userId, AppType: GUARD_APP },
       )
-    : 0;
-  return rows > 0 ? succeeded(null, MSG_SAVED) : refused("Guard not found.");
+    : null;
+  if (!guard) return refused("Guard not found.");
+  await execute(
+    `UPDATE dbo.MstUser SET PinHash = @PinHash, FailedLogins = 0, LockedUntil = NULL
+     WHERE UserId = @UserId`,
+    {
+      UserId: userId,
+      PinHash: await hashSecret(guard.Mobile, String(body.Pin)),
+    },
+  );
+  return succeeded(null, MSG_SAVED);
 }
 
 /**
@@ -379,7 +420,7 @@ export async function loginUser(username, password) {
   }
 
   const user = await queryFirst(
-    `SELECT UserId, Name, Mobile, Role, Email, GateName, Designation, PasswordHash, IsActive
+    `SELECT UserId, Name, Mobile, Role, Email, GateName, Designation, Username, PasswordHash, IsActive
      FROM dbo.MstUser
      WHERE Username = @Username
        AND Role IN (SELECT RoleKey FROM dbo.MstRole WHERE AppType = @AppType)`,
@@ -395,9 +436,21 @@ export async function loginUser(username, password) {
       UNAUTHORIZED,
     );
   }
-  if (String(user.PasswordHash) !== hashPassword(username, password)) {
+  if (!(await claimTry(user.UserId)))
+    return refused(LOCKED_MESSAGE, UNAUTHORIZED);
+  // The saved spelling: the lookup ignores capitals, the hash does not.
+  if (!(await secretMatches(user.PasswordHash, user.Username, password)))
     return refused("Invalid username or password.", UNAUTHORIZED);
-  }
+  await clearTries(user.UserId);
+  if (isOldHash(user.PasswordHash))
+    await execute(
+      "UPDATE dbo.MstUser SET PasswordHash = @New WHERE UserId = @UserId AND PasswordHash = @Old",
+      {
+        UserId: user.UserId,
+        New: await hashSecret(user.Username, password),
+        Old: user.PasswordHash,
+      },
+    );
 
   const access = await getAccess(user.UserId);
   return succeeded({

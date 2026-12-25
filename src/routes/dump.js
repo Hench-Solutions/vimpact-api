@@ -32,12 +32,8 @@ const canDelete = (user) =>
   user.role === ADMIN_ROLE || user.role === SUPER_ADMIN_ROLE;
 router.use(requirePage(PAGES.dataUploads));
 
-const reply = (handler) => async (req, res, next) => {
-  try {
-    return sendEnvelope(res, await handler(req));
-  } catch (err) {
-    return next(err);
-  }
+const reply = (handler) => async (req, res) => {
+  return sendEnvelope(res, await handler(req));
 };
 
 router.get(
@@ -69,38 +65,31 @@ router.get(
   reply((req) => fileLink(req.params.id)),
 );
 
-router.post("/", async (req, res, next) => {
-  try {
-    const { Mode, DumpId } = req.body ?? {};
-    switch (Mode) {
-      case "Initiate":
-        return sendEnvelope(
-          res,
-          await initiateUpload(req.user.userId, req.body),
-        );
-      case "Complete":
-      case "Retry": {
-        const { reply: answer, job } = await startProcessing(DumpId);
-        // Complete replies now and waitUntil keeps the Vercel function running.
-        // Retry does the work before replying, so it still gets a file saved
-        // if the host ever stops work that outlives its reply.
-        if (job && Mode === "Retry") await job();
-        else if (job) waitUntil(job().catch((err) => console.error(err)));
-        return sendEnvelope(res, answer);
-      }
-      case "Delete":
-        if (!canDelete(req.user)) return fail(res, FORBIDDEN, MSG_FORBIDDEN);
-        return sendEnvelope(res, await deleteDump(req.user.userId, DumpId));
-      case "Cancel":
-        return sendEnvelope(res, await cancelUpload(req.user.userId, DumpId));
-      default:
-        return validationError(
-          res,
-          "Unknown Mode. Expected Initiate, Complete, Retry, Cancel or Delete.",
-        );
+router.post("/", async (req, res) => {
+  const { Mode, DumpId } = req.body ?? {};
+  switch (Mode) {
+    case "Initiate":
+      return sendEnvelope(res, await initiateUpload(req.user.userId, req.body));
+    case "Complete":
+    case "Retry": {
+      const { reply: answer, job } = await startProcessing(DumpId);
+      // Complete replies now and waitUntil keeps the Vercel function running.
+      // Retry does the work before replying, so it still gets a file saved
+      // if the host ever stops work that outlives its reply.
+      if (job && Mode === "Retry") await job();
+      else if (job) waitUntil(job().catch((err) => console.error(err)));
+      return sendEnvelope(res, answer);
     }
-  } catch (err) {
-    return next(err);
+    case "Delete":
+      if (!canDelete(req.user)) return fail(res, FORBIDDEN, MSG_FORBIDDEN);
+      return sendEnvelope(res, await deleteDump(req.user.userId, DumpId));
+    case "Cancel":
+      return sendEnvelope(res, await cancelUpload(req.user.userId, DumpId));
+    default:
+      return validationError(
+        res,
+        "Unknown Mode. Expected Initiate, Complete, Retry, Cancel or Delete.",
+      );
   }
 });
 

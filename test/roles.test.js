@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import * as db from "./fakeDb.js";
 import { call } from "./fakeDb.js";
 
-const { hashPassword } = await import("../src/utils/crypto.js");
+const { hashSecret } = await import("../src/utils/crypto.js");
 beforeEach(() => db.reset());
 
 const keys = (access) => access.pages.map((p) => p.key);
@@ -44,7 +44,7 @@ describe("seeded access matches the old fixed menus", () => {
 
   test("login returns the same access plus a token", async () => {
     db.db.run("UPDATE MstUser SET PasswordHash = ? WHERE UserId = 3", [
-      hashPassword("despatch", "pw"),
+      await hashSecret("despatch", "pw"),
     ]);
     const res = await call("/User", {
       body: { Mode: "Login", Username: "despatch", Password: "pw" },

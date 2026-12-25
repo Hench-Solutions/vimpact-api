@@ -25,8 +25,6 @@ export let db;
 export let writes = [];
 export let deletedFiles = [];
 export let storedFiles = new Set();
-export let storageDown = false;
-export const setStorageDown = (value) => (storageDown = value);
 // Uploaded data files, as storage holds them.
 export let dumpFiles = new Map();
 // A statement matching this fails once, to test a half-finished save.
@@ -46,7 +44,6 @@ export function reset() {
   writes = [];
   deletedFiles = [];
   storedFiles = new Set();
-  storageDown = false;
   latency = 0;
   dumpFiles = new Map();
   failure = null;
@@ -54,7 +51,8 @@ export function reset() {
   db = new Database(":memory:", { strict: true });
   db.run(`CREATE TABLE MstUser (UserId INTEGER PRIMARY KEY, Name TEXT, Mobile TEXT,
     Role TEXT COLLATE NOCASE, GateName TEXT, Designation TEXT, Email TEXT,
-    Username TEXT COLLATE NOCASE, PinHash TEXT, PasswordHash TEXT, IsActive INTEGER, CreatedAt TEXT)`);
+    Username TEXT COLLATE NOCASE, PinHash TEXT, PasswordHash TEXT, IsActive INTEGER, CreatedAt TEXT,
+    FailedLogins INTEGER NOT NULL DEFAULT 0, LockedUntil TEXT)`);
   db.run("CREATE UNIQUE INDEX UQ_Mobile ON MstUser (Mobile)");
   db.run(
     "CREATE UNIQUE INDEX UX_Username ON MstUser (Username) WHERE Username IS NOT NULL",
@@ -309,12 +307,6 @@ const storage = {
   deleteByRelativePath: async (path) => void deletedFiles.push(path),
   readByRelativePath: async () => Buffer.from("photo"),
   exists: async (path) => storedFiles.has(path),
-  writePhoto: async (passNo, fileName) => {
-    if (storageDown) throw new Error("storage down");
-    const path = `/gatepass/${passNo}/${fileName}`;
-    storedFiles.add(path);
-    return path;
-  },
   dumpUploadUrl: async (path) => `http://storage.invalid/put/${path}`,
   dumpSize: async (path) => dumpFiles.get(path)?.length ?? null,
   dumpRead: async (path) => dumpFiles.get(path),
@@ -334,7 +326,7 @@ reset();
 const { default: app } = await import("../src/app.js");
 const server = app.listen(0);
 server.unref();
-const base = `http://127.0.0.1:${server.address().port}`;
+export const base = `http://127.0.0.1:${server.address().port}`;
 
 // Claims deliberately say nothing about the role: the API must use the database.
 export const tokenFor = (id, options = {}) =>
