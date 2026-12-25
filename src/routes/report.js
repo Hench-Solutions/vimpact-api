@@ -4,6 +4,7 @@ import { Router } from "express";
 
 import { requirePage } from "../middleware/auth.js";
 import {
+  outstanding,
   reconciliation,
   reconciliationParties,
   reconciliationWorking,
@@ -33,6 +34,10 @@ router.post("/reconciliation", compressed, async (req, res) => {
 
 router.post("/reconciliation/working", async (req, res) => {
   return sendEnvelope(res, await reconciliationWorking(req.body?.bill));
+});
+
+router.get("/outstanding", async (req, res) => {
+  return sendEnvelope(res, await outstanding());
 });
 
 router.get("/parties", async (req, res) => {

@@ -10,8 +10,10 @@ import {
   COLUMNS,
   GROUPS,
   mainParty,
+  NOT_TRACKED,
   reconcile,
   todayInIndia,
+  TRACKED_PARTY,
 } from "./build.js";
 import { waitDays } from "./settings.js";
 
@@ -21,11 +23,12 @@ const STATUS_ORDER = [
   "IRN Pending",
   "Awaiting payment",
   "Partly paid (UTR Received)",
-  "Partly paid (UTR Awaited)",
+  "Partly paid (Refer CREDABLE)",
   "Paid, not in bank",
-  "Fully paid (UTR Awaited)",
+  "Fully paid (Refer CREDABLE)",
   "Fully paid (UTR Received)",
-  "Not a Flipkart invoice",
+  "Fully returned",
+  NOT_TRACKED,
 ];
 /** The summary line a status counts in: the client's sheet keeps overdue payments with the waiting ones. */
 const lineOf = (status) =>
@@ -380,6 +383,79 @@ export async function reconciliationWorking(bill) {
       ]),
     ),
     ...row.Working,
+  });
+}
+
+/** Days after its invoice date that money still to come is worth chasing. */
+const OVERDUE_DAYS = 60;
+
+/**
+ * The dashboard's figures: invoices with money still to come (nothing received,
+ * or partly paid) with what is still to be received, held back money included,
+ * in all, by status, by age and by invoice month beside what the bank received,
+ * and the last date each upload reaches.
+ */
+export async function outstanding() {
+  const [report, dates] = await Promise.all([
+    currentReport(),
+    queryFirst(
+      `SELECT
+         (SELECT CONVERT(varchar(10), MAX(InvoiceDate), 23) FROM dbo.TrnNormInvoice) AS Invoice,
+         (SELECT CONVERT(varchar(10), MAX(PaymentDate), 23) FROM dbo.TrnNormPayment) AS Payment,
+         (SELECT CONVERT(varchar(10), MAX(ReturnDate), 23) FROM dbo.TrnNormReturn) AS SalesReturn`,
+    ),
+  ]);
+  // Fully paid and fully returned invoices await nothing; untracked ones are unknown.
+  const open = report.rows.filter(
+    (row) => !row.Status.startsWith("Fully ") && row.Status !== NOT_TRACKED,
+  );
+  const total = (list) => ({
+    count: list.length,
+    amount: list.reduce((sum, row) => sum + cents(row.ToReceive ?? 0), 0) / 100,
+  });
+  const partly = (row) => row.Status.startsWith("Partly paid");
+  const received = (list) =>
+    list.reduce((sum, row) => sum + cents(row.Paid ?? 0), 0) / 100;
+  const tracked = report.rows.filter((row) => row.Status !== NOT_TRACKED);
+  const monthOf = (row) => row.InvoiceDate.slice(0, 7);
+  const months = [...new Set(tracked.map(monthOf))].sort();
+  const lastOverdue = new Date(
+    Date.parse(todayInIndia()) - (OVERDUE_DAYS + 1) * 86_400_000,
+  )
+    .toISOString()
+    .slice(0, 10);
+  return succeeded({
+    unpaid: total(open.filter((row) => !partly(row))),
+    partlyPaid: total(open.filter(partly)),
+    received: received(tracked),
+    statuses: summary(open).map(({ status, count, ToReceive }) => ({
+      status,
+      count,
+      amount: ToReceive,
+    })),
+    months: months.map((month) => {
+      const inMonth = (row) => monthOf(row) === month;
+      return {
+        month,
+        invoices: tracked.filter(inMonth).length,
+        received: received(tracked.filter(inMonth)),
+        pending: total(open.filter(inMonth)).amount,
+      };
+    }),
+    overdue: {
+      days: OVERDUE_DAYS,
+      to: lastOverdue,
+      ...total(open.filter((row) => row.InvoiceDate <= lastOverdue)),
+    },
+    party: TRACKED_PARTY,
+    from: report.rows[0]?.InvoiceDate ?? null,
+    upTo: {
+      invoice: dates?.Invoice ?? null,
+      irn: report.asOf,
+      payment: dates?.Payment ?? null,
+      bank: report.bankUpTo,
+      salesReturn: dates?.SalesReturn ?? null,
+    },
   });
 }
 

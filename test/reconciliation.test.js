@@ -159,7 +159,7 @@ describe("reconciliation rules", () => {
     ).toEqual([
       ["Awaiting IRN", 2, 2360, 0],
       ["Fully paid (UTR Received)", 1, 1180, 1174],
-      ["Not a Flipkart invoice", 1, 1180, 0],
+      ["Party not tracked", 1, 1180, 0],
     ]);
     expect(found[1]).toMatchObject({ Tds: 1, Charges: 5, Outstanding: 0 });
   });
@@ -219,6 +219,33 @@ describe("reconciliation rules", () => {
       Checks:
         "Returned but paid: check for a debit note; Returns are more than the invoice",
     });
+  });
+
+  test("an unpaid invoice that came back whole is not waiting for anything", () => {
+    const back = (n, Amount) => ({
+      BillNo: `SR-${n}`,
+      SaleBillNo: `VIJ/${n}/2026-27`,
+      ReturnDate: "2026-11-18",
+      Quantity: 10,
+      Amount,
+    });
+    const rows = run({
+      invoices: [
+        invoice(1, { Quantity: 10 }), // no IRN, past the limit
+        invoice(2, { Quantity: 10, InvoiceDate: "2026-11-15" }), // no IRN yet
+        invoice(5, { Quantity: 10 }), // IRN completed
+        invoice(6, { Quantity: 10 }), // every piece back, money left over
+      ],
+      irns: [irn(5), irn(9)],
+      returns: [back(1, 1000), back(2, 1000), back(5, 1000), back(6, 900)],
+    });
+    expect(rows.map((r) => [r.Status, r.ToReceive])).toEqual([
+      ["Fully returned", 0],
+      ["Fully returned", 0],
+      ["Fully returned", 0],
+      ["IRN Pending", 118],
+    ]);
+    expect(rows[2].Checks).not.toContain("Payment missing");
   });
 
   test("a year Flipkart mistyped is still the same bill; last year's is not", () => {
@@ -301,7 +328,7 @@ describe("reconciliation rules", () => {
     });
     for (const row of rows)
       expect(row).toMatchObject({
-        Status: "Fully paid (UTR Awaited)",
+        Status: "Fully paid (Refer CREDABLE)",
         BankAmount: 1174,
         Financing: 6,
         Charges: 11,
@@ -325,7 +352,7 @@ describe("reconciliation rules", () => {
       });
       expect(rows.map((r) => r.Status)).toEqual([
         "Paid, not in bank",
-        "Fully paid (UTR Awaited)",
+        "Fully paid (Refer CREDABLE)",
       ]);
       expect(rows[0].Checks).toBe("1179 paid with no UTR: not seen in bank");
     }
@@ -339,7 +366,7 @@ describe("reconciliation rules", () => {
     });
     expect(rows.map((r) => [r.Status, r.Financing, r.Paid])).toEqual([
       ["Fully paid (UTR Received)", null, 1174],
-      ["Fully paid (UTR Awaited)", 6, 1168],
+      ["Fully paid (Refer CREDABLE)", 6, 1168],
     ]);
     expect(rows[0].Checks).toBe(""); // the larger credit is explained
   });
@@ -626,26 +653,79 @@ describe("POST /Report/reconciliation", () => {
       DocketNo: `D${n}`,
       Transporter: "V EXPRESS",
     });
-  const paid = (n) =>
+  const paid = (n, amount = 118, due = amount) =>
     insert("TrnDumpPayoutRow", dump("payout"), {
       InvoiceNumber: `20261101-29-VIJ/${n}/2026-27`,
       CheckNumber: `C${n}`,
       InvoiceType: "STANDARD",
-      InvoiceAmount: 118,
+      InvoiceAmount: due,
       TdsAmount: 0,
-      PaymentAmount: 118,
+      PaymentAmount: amount,
       PaymentDate: "2026-11-10",
       UtrNumber: `UTR0000000${n}`,
       BankCharges: 0,
     });
-  const deposit = (n) =>
+  const deposit = (n, amount = 118) =>
     insert("TrnDumpBankRow", dump("bank"), {
       TxnDate: "2026-11-10",
       ValueDate: "2026-11-10",
       RefNo: `UTR0000000${n}`,
-      Deposit: 118,
+      Deposit: amount,
       ClosingBalance: 1,
     });
+
+  test("the dashboard figures count what is unpaid and partly paid, and how far each file reaches", async () => {
+    bill(1, 100); // paid in full
+    paid(1);
+    deposit(1);
+    bill(2, 100); // not Flipkart
+    bill(3, 100); // nothing received
+    bill(4, 200, "2026-12-02"); // 236, of which Flipkart holds 24 back
+    paid(4, 212, 236);
+    deposit(4, 212);
+    sync();
+    const { status, obj } = await call("/Report/outstanding", { as: 1 });
+    expect(status).toBe(200);
+    expect(obj).toEqual({
+      unpaid: { count: 1, amount: 118 },
+      partlyPaid: { count: 1, amount: 24 },
+      received: 330,
+      statuses: [
+        { status: "Awaiting IRN", count: 1, amount: 118 },
+        { status: "Partly paid (UTR Received)", count: 1, amount: 24 },
+      ],
+      months: [
+        { month: "2026-11", invoices: 2, received: 118, pending: 118 },
+        { month: "2026-12", invoices: 1, received: 212, pending: 24 },
+      ],
+      overdue: { days: 60, to: "2026-09-05", count: 0, amount: 0 },
+      party: "Flipkart",
+      from: "2026-11-01",
+      upTo: {
+        invoice: "2026-12-02",
+        irn: null,
+        payment: "2026-11-10",
+        bank: null,
+        salesReturn: null,
+      },
+    });
+    for (const as of [2, 3])
+      expect((await call("/Report/outstanding", { as })).status).toBe(403);
+  });
+
+  test("the dashboard counts what has been pending for over 60 days", async () => {
+    bill(1, 100, "2026-09-05"); // 61 days before today
+    bill(3, 100, "2026-09-06");
+    sync();
+    const { obj } = await call("/Report/outstanding", { as: 1 });
+    expect(obj.unpaid.count).toBe(2);
+    expect(obj.overdue).toEqual({
+      days: 60,
+      to: "2026-09-05",
+      count: 1,
+      amount: 118,
+    });
+  });
 
   test("is for the Invoice Reconciliation page only, and needs something to look for", async () => {
     const empty = await ask({});
@@ -668,7 +748,7 @@ describe("POST /Report/reconciliation", () => {
     const first = (await ask({ from: "2026-11-01", to: "2026-11-30" })).obj;
     expect(first.rows.map((r) => [r.BillNo, r.Status, r.SNo])).toEqual([
       ["VIJ/1/2026-27", "Fully paid (UTR Received)", 1],
-      ["VIJ/2/2026-27", "Not a Flipkart invoice", 2],
+      ["VIJ/2/2026-27", "Party not tracked", 2],
     ]);
 
     // Same files, same day: the stored report is used, no document is read.

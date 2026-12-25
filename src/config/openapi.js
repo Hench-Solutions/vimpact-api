@@ -127,6 +127,10 @@ const otherPaths = {
     { body: { bill: "INV/1" } },
   ),
   "/Report/parties": get("Report", "The main parties"),
+  "/Report/outstanding": get(
+    "Report",
+    "Money received and outstanding, by status, month and age",
+  ),
   "/Report/settings": {
     ...get("Report", "Days before a wait is pending or due"),
     ...post("Report", "Save those days", {
@@ -148,7 +152,7 @@ export const openApiSpec = {
     { name: "User", description: "Office users (Admin / Users page)" },
     { name: "Role", description: "Roles and the pages each role can open" },
     { name: "Me", description: "The signed-in office user" },
-    { name: "Dashboard", description: "Counts and recent gate passes" },
+    { name: "Dashboard", description: "Figures for the dashboard" },
     { name: "GatePass", description: "Gate passes, photos, OCR and invoices" },
     { name: "Dump", description: "Excel uploads and their rows" },
     { name: "Label", description: "Label printing" },
@@ -509,17 +513,10 @@ export const openApiSpec = {
     "/Dashboard": {
       get: {
         tags: ["Dashboard"],
-        summary: "Counts and recent gate passes for the pages this role has",
+        summary: "Figures for the pages this role has",
         description:
-          "gatePasses is present with the Gate Pass Entries page; users with the Users page.",
+          "gatePasses is present with the Gate Pass Entries page; users with the Users page. The reconciliation figures are at /Report/outstanding.",
         ...secured,
-        parameters: [
-          query(
-            "tz",
-            { type: "integer", minimum: -720, maximum: 840 },
-            "Minutes the viewer is ahead of UTC",
-          ),
-        ],
         responses: {
           200: okBody({
             type: "object",
@@ -527,21 +524,13 @@ export const openApiSpec = {
               gatePasses: {
                 type: "object",
                 properties: {
-                  today: { type: "integer" },
-                  last7Days: { type: "integer" },
                   total: { type: "integer" },
-                  awaitingInvoice: { type: "integer" },
-                  daily: {
-                    type: "array",
-                    items: {
-                      type: "object",
-                      properties: {
-                        date: { type: "string", format: "date" },
-                        count: { type: "integer" },
-                      },
-                    },
+                  untagged: { type: "integer" },
+                  oldest: {
+                    type: "string",
+                    format: "date-time",
+                    nullable: true,
                   },
-                  recent: { type: "array", items: ref("GatePassItem") },
                 },
               },
               users: {

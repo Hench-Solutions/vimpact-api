@@ -139,40 +139,18 @@ describe("one gate pass", () => {
 describe("dashboard", () => {
   const dashboard = (as) => call("/Dashboard", { as });
 
-  test("gives counts, a 7 day series and recent passes", async () => {
+  test("gives the un-tagged gate passes and the active users", async () => {
     const { obj } = await dashboard(1);
-    expect(obj.gatePasses).toMatchObject({
-      today: 1,
-      last7Days: 7,
-      total: 25,
-      awaitingInvoice: 20,
-    });
-    expect(obj.gatePasses.daily).toHaveLength(7);
-    expect(obj.gatePasses.daily.map((d) => d.count)).toEqual([
-      1, 1, 1, 1, 1, 1, 1,
-    ]);
-    expect(obj.gatePasses.daily.at(-1).date).toBe(day(0));
-    expect(obj.gatePasses.recent.map((p) => p.gatePassNo)).toEqual([
-      "PASS000",
-      "PASS001",
-      "PASS002",
-      "PASS003",
-      "PASS004",
-    ]);
+    // 20 passes wait for an invoice and 5 have one that is not verified.
+    expect(obj.gatePasses).toMatchObject({ untagged: 25, total: 25 });
+    db.db.run(
+      "UPDATE TrnGatePass SET InvoiceVerified = 1 WHERE GatePassId = (SELECT GatePassId FROM TrnGatePass WHERE IsActive = 1 ORDER BY CreatedAt LIMIT 1)",
+    );
+    const next = (await dashboard(1)).obj.gatePasses;
+    expect(next).toMatchObject({ untagged: 24, total: 25 });
+    // The oldest one waiting, not the oldest of all.
+    expect(next.oldest > obj.gatePasses.oldest).toBe(true);
     expect(obj.users).toMatchObject({ active: 6, guards: 2 });
-    // The 5 passes with an invoice number are not verified yet.
-    expect(obj.gatePasses).toMatchObject({ pendingReview: 5, verified: 0 });
-  });
-
-  test("its days follow the viewer's time zone too", async () => {
-    for (const tz of [-720, 0, 330, 840]) {
-      const { obj } = await call(`/Dashboard?tz=${tz}`, { as: 1 });
-      const expected = db.db
-        .query("SELECT date('now', ? || ' minutes') AS d")
-        .get(tz).d;
-      expect(obj.gatePasses.daily.at(-1).date).toBe(expected);
-      expect(obj.gatePasses.today).toBe(1);
-    }
   });
 
   test("only includes data for pages the role has", async () => {

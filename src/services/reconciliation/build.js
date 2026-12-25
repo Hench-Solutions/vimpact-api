@@ -26,11 +26,13 @@ const AMOUNT_GAP = 1000;
 /** Payments missing from the bank are let pass up to this share of the amount due. */
 const UNSEEN_SHARE = 0.11;
 
-const FLIPKART = "Flipkart";
+/** The party whose IRN and payment reports are uploaded; the others cannot be followed. */
+export const TRACKED_PARTY = "Flipkart";
+export const NOT_TRACKED = "Party not tracked";
 /** The company behind a BUSY party name, which also carries its location. */
 export function mainParty(party) {
   const name = String(party ?? "").trim();
-  if (/flipkart/i.test(name)) return FLIPKART;
+  if (/flipkart/i.test(name)) return TRACKED_PARTY;
   return name.replace(/\s*\([^)]*\)\s*$/, "");
 }
 
@@ -49,7 +51,7 @@ export const COLUMNS = [
   ["BillNo", "Vch/Bill No", "text"],
   ["AmountWithGst", "BUSY Amount + 18% GST (calc.)", "money"],
   ["Party", "Party (Particulars)", "text"],
-  ["IsFlipkart", "Flipkart Party?", "text"],
+  ["IsFlipkart", "Tracked Party?", "text"],
   ["PoNumber", "PO Number", "text"],
   ["DocketNo", "Docket No.", "text"],
   ["Transporter", "Transporter Name", "text"],
@@ -340,13 +342,25 @@ function returnsOf(lines, invoiceQty) {
 }
 
 /** The status, as the client's sheet decides it. */
-function statusOf({ isFlipkart, paid, unseen, due, held, noUtr, irn, ages }) {
-  if (!isFlipkart) return "Not a Flipkart invoice";
+function statusOf({
+  isTracked,
+  paid,
+  unseen,
+  due,
+  held,
+  noUtr,
+  returnedWhole,
+  irn,
+  ages,
+}) {
+  if (!isTracked) return NOT_TRACKED;
   if (paid) {
     if (unseen > Math.max(ROUNDING, due * UNSEEN_SHARE))
       return "Paid, not in bank";
-    return `${held ? "Partly" : "Fully"} paid (UTR ${noUtr ? "Awaited" : "Received"})`;
+    return `${held ? "Partly" : "Fully"} paid (${noUtr ? "Refer CREDABLE" : "UTR Received"})`;
   }
+  // All of it came back: there is no IRN or payment left to ask Flipkart for.
+  if (returnedWhole) return "Fully returned";
   if (!irn) return ages.irnLate ? "IRN Pending" : "Awaiting IRN";
   const irnStatus = real(irn.IrnStatus);
   if (irnStatus === "Completed")
@@ -413,13 +427,13 @@ export function reconcile({
 
   return invoices.map((invoice, index) => {
     const { BillNo: bill, InvoiceDate: date } = invoice;
-    const isFlipkart = mainParty(invoice.Party) === FLIPKART;
+    const isTracked = mainParty(invoice.Party) === TRACKED_PARTY;
     const amount = cents(Number(invoice.Amount));
     const gross = withGst(amount);
     const checks = [];
     // The newest IRN; of two made the same day, not a rejected one.
     const matches =
-      !isFlipkart ?
+      !isTracked ?
         []
       : [...(irnByBill.get(billKey(bill)) ?? [])].sort(
           (a, b) =>
@@ -432,7 +446,7 @@ export function reconcile({
       checks.push(`IRN report has it as ${irn.VendorInvoiceId}`);
 
     const lines =
-      (isFlipkart &&
+      (isTracked &&
         (stdByErp.get(real(irn?.InvoiceId ?? null)) ??
           stdByBill.get(billKey(bill)))) ||
       [];
@@ -497,13 +511,7 @@ export function reconcile({
     const balance = due - settled;
     const debitTotal = sumCents(debit, "InvoiceAmount");
     if (fk !== null && Math.abs(cents(Number(fk)) - gross) > AMOUNT_GAP)
-      checks.push("Flipkart amount differs from BUSY amount + GST");
-    if (
-      !paid.length &&
-      irn?.IrnStatus === "Completed" &&
-      days(date, today) > PAYMENT_DAYS
-    )
-      checks.push("Payment missing");
+      checks.push("Payment report amount differs from BUSY amount + GST");
 
     // The client's sums. What Flipkart still holds back is the hair cut.
     const back = returnsOf(billReturns, Number(invoice.Quantity ?? 0));
@@ -513,6 +521,14 @@ export function reconcile({
     if (returned > gross + ROUNDING)
       checks.push("Returns are more than the invoice");
     const netInvoice = gross - returned;
+    const returnedWhole = back !== null && netInvoice <= ROUNDING;
+    if (
+      !paid.length &&
+      !returnedWhole &&
+      irn?.IrnStatus === "Completed" &&
+      days(date, today) > PAYMENT_DAYS
+    )
+      checks.push("Payment missing");
     const hairCut = paid.length && balance > ROUNDING ? balance : 0;
     const financing = Math.round(
       seen.reduce(
@@ -530,12 +546,13 @@ export function reconcile({
     const noUtr = cash.filter((p) => !p.UtrNumber);
 
     const status = statusOf({
-      isFlipkart,
+      isTracked,
       paid: paid.length > 0,
       unseen: sumCents(cash, "PaymentAmount") - sumCents(seen, "PaymentAmount"),
       due,
       held: hairCut > 0,
       noUtr: noUtr.length > 0,
+      returnedWhole,
       irn,
       ages: {
         irnLate: days(date, today) > limits.irnDays,
@@ -551,7 +568,7 @@ export function reconcile({
       BillNo: bill,
       AmountWithGst: gross / 100,
       Party: invoice.Party,
-      IsFlipkart: isFlipkart ? "Yes" : "No",
+      IsFlipkart: isTracked ? "Yes" : "No",
       PoNumber: invoice.PoNumber ?? null,
       DocketNo: invoice.DocketNo ?? null,
       Transporter: invoice.Transporter ?? null,
