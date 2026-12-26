@@ -1,13 +1,17 @@
-// A guard deleting a pass or one of its photos.
+// A guard deleting a pass or one of its photos, and the office hiding a pass.
 import { execute, query, queryFirst } from "../../db/index.js";
 import { MSG_DELETED } from "../../utils/constants.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { getStorage } from "../storage/index.js";
 import { ownPass } from "./ownership.js";
 
+/** Saved once and hidden since. One the office hid keeps its photos. */
+const isDeleted = (pass) => !pass.IsActive && pass.Status !== "uploading";
+
 export async function deleteGatePass(gatePassId, guardId) {
-  const { error } = await ownPass(gatePassId, guardId);
+  const { pass, error } = await ownPass(gatePassId, guardId);
   if (error) return error;
+  if (isDeleted(pass)) return succeeded(null, MSG_DELETED);
 
   const photos = await query(
     `SELECT FilePath FROM dbo.TrnGatePassPhoto WHERE GatePassId = @GatePassId AND IsActive = 1`,
@@ -36,9 +40,29 @@ export async function deleteGatePass(gatePassId, guardId) {
     : refused("Gate pass not found.");
 }
 
+const MAX_REASON = 300; // the column's size
+
+/** The office's delete: the pass is hidden with who and why; nothing is removed. */
+export async function hideGatePass(gatePassId, userId, reason) {
+  const why = typeof reason === "string" ? reason.trim() : "";
+  if (!why) return refused("Enter a reason for deleting this gate pass.");
+  if (why.length > MAX_REASON)
+    return refused(`The reason can be at most ${MAX_REASON} characters.`);
+  const rows = await execute(
+    `UPDATE dbo.TrnGatePass
+     SET IsActive = 0, DeleteReason = @Reason, DeletedBy = @UserId, DeletedAt = GETDATE()
+     WHERE GatePassId = @GatePassId AND IsActive = 1`,
+    { GatePassId: gatePassId, UserId: userId, Reason: why },
+  );
+  return rows > 0 ?
+      succeeded(null, MSG_DELETED)
+    : refused("Gate pass not found.");
+}
+
 export async function deletePhoto(gatePassId, photoId, guardId) {
-  const { error } = await ownPass(gatePassId, guardId);
+  const { pass, error } = await ownPass(gatePassId, guardId);
   if (error) return error;
+  if (isDeleted(pass)) return refused("This gate pass was deleted.");
 
   // A saved pass must keep a photo. Locking the pass row first stops two
   // parallel calls from removing the last two.

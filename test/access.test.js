@@ -30,6 +30,7 @@ const ENDPOINTS = [
   ["all gate passes", "/GatePass/all", undefined, OFFICE],
   ["ocr", "/GatePass/ocr", { GatePassId: 10 }, OFFICE],
   ["invoice", "/GatePass/invoice", { GatePassId: 10 }, OFFICE],
+  ["delete", "/GatePass/delete", { GatePassId: 10 }, OFFICE],
   ["photo file", "/gatepass/010101010/1.jpg", undefined, OFFICE],
   ["pass photos", "/GatePass/10/photos", undefined, [1, 2, 4]],
   ["upload types", "/Dump/types", undefined, OFFICE_WITH_UPLOADS],
@@ -103,6 +104,66 @@ describe("ownership", () => {
     });
     expect(res.status).toBe(200);
     expect(db.deletedFiles).toEqual(["/gatepass/x/100.jpg"]);
+  });
+
+  describe("the office deleting a pass", () => {
+    const remove = (as, body) => call("/GatePass/delete", { as, body });
+    const pass = () =>
+      db.db.query("SELECT * FROM TrnGatePass WHERE GatePassId = 10").get();
+    const photo = () =>
+      db.db
+        .query("SELECT IsActive FROM TrnGatePassPhoto WHERE PhotoId = 100")
+        .get();
+
+    test("hides it with who and why, and keeps the record and its photos", async () => {
+      const res = await remove(1, { GatePassId: 10, Reason: "  Duplicate  " });
+      expect(res.status).toBe(200);
+      expect(pass()).toMatchObject({
+        IsActive: 0,
+        DeleteReason: "Duplicate",
+        DeletedBy: 1,
+        DeletedAt: expect.any(String),
+      });
+      expect(photo().IsActive).toBe(1);
+      expect(db.deletedFiles).toEqual([]);
+      expect((await call("/GatePass/10", { as: 1 })).message).toBe(
+        "Gate pass not found.",
+      );
+      // A second try does not replace the first reason.
+      expect((await remove(1, { GatePassId: 10, Reason: "x" })).status).toBe(
+        422,
+      );
+      expect(pass().DeleteReason).toBe("Duplicate");
+    });
+
+    test("the guard cannot then remove its photos, nor the office its invoice", async () => {
+      await remove(1, { GatePassId: 10, Reason: "Duplicate" });
+      const asGuard = (body) =>
+        call("/GatePass", { as: 4, body: { GatePassId: 10, ...body } });
+      expect((await asGuard({ Mode: "Delete" })).status).toBe(200);
+      const one = await asGuard({ Mode: "DeletePhoto", PhotoId: 100 });
+      expect(one.message).toBe("This gate pass was deleted.");
+      expect(photo().IsActive).toBe(1);
+      expect(db.deletedFiles).toEqual([]);
+      const invoice = { GatePassId: 10, InvoiceNo: "1" };
+      expect(
+        (await call("/GatePass/invoice", { as: 1, body: invoice })).message,
+      ).toBe("Gate pass not found.");
+    });
+
+    test("needs a reason that fits, a real pass and the Gate Pass page", async () => {
+      for (const Reason of [undefined, "   ", 5, "x".repeat(301)])
+        expect((await remove(1, { GatePassId: 10, Reason })).status).toBe(422);
+      expect((await remove(1, { Reason: "x" })).status).toBe(400);
+      expect((await remove(1, { GatePassId: 999, Reason: "x" })).status).toBe(
+        422,
+      );
+      for (const as of [3, 4])
+        expect((await remove(as, { GatePassId: 10, Reason: "x" })).status).toBe(
+          403,
+        );
+      expect(pass().IsActive).toBe(1);
+    });
   });
 
   const stillUploading = () =>

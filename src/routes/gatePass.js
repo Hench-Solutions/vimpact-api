@@ -12,6 +12,7 @@ import {
   deletePhoto,
   getGatePass,
   getPhotos,
+  hideGatePass,
   initiateGatePass,
   listByGuard,
   listPage,
@@ -117,6 +118,16 @@ router.post("/purchases", entriesPage, async (req, res) => {
   return sendEnvelope(
     res,
     await searchPurchases(req.body?.InvoiceNo, req.body?.VendorName),
+  );
+});
+
+router.post("/delete", entriesPage, async (req, res) => {
+  const gatePassId = num(req.body?.GatePassId);
+  if (gatePassId == null)
+    return validationError(res, "GatePassId is required.");
+  return sendEnvelope(
+    res,
+    await hideGatePass(gatePassId, req.user.userId, req.body?.Reason),
   );
 });
 

@@ -736,6 +736,28 @@ export const openApiSpec = {
         },
       },
     },
+    "/GatePass/delete": {
+      post: {
+        tags: ["GatePass"],
+        summary: "Hide a gate pass, with the reason (office)",
+        ...secured,
+        requestBody: {
+          required: true,
+          content: json(
+            {
+              type: "object",
+              required: ["GatePassId", "Reason"],
+              properties: {
+                GatePassId: { type: "integer" },
+                Reason: { type: "string", maxLength: 300 },
+              },
+            },
+            { GatePassId: 12, Reason: "Entered twice" },
+          ),
+        },
+        responses: { 200: bodyless, ...errorResponses },
+      },
+    },
     "/GatePass/invoice": {
       post: {
         tags: ["GatePass"],

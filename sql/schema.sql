@@ -72,6 +72,9 @@ CREATE TABLE dbo.TrnGatePass (
   OcrStatus varchar(20) NOT NULL DEFAULT ('pending'),
   OcrRawText nvarchar(max) NULL,
   InvoiceVerified bit NOT NULL DEFAULT ((0)),
+  DeleteReason nvarchar(300) NULL,
+  DeletedBy int NULL,
+  DeletedAt datetime NULL,
   CONSTRAINT PK__TrnGateP__53AA30AC842CDB92 PRIMARY KEY CLUSTERED (GatePassId),
   CONSTRAINT UQ__TrnGateP__53AA1916D6143B49 UNIQUE NONCLUSTERED (GatePassNo)
 );
@@ -521,6 +524,7 @@ ALTER TABLE dbo.TrnDumpReturnRow ADD CONSTRAINT FK_TrnDumpReturnRow_ReplacedBy F
 
 ALTER TABLE dbo.TrnGatePass ADD CONSTRAINT FK__TrnGatePa__Guard__75035A77 FOREIGN KEY (GuardId) REFERENCES dbo.MstUser (UserId);
 
+ALTER TABLE dbo.TrnGatePass ADD CONSTRAINT FK_TrnGatePass_DeletedBy FOREIGN KEY (DeletedBy) REFERENCES dbo.MstUser (UserId);
 ALTER TABLE dbo.TrnGatePassPhoto ADD CONSTRAINT FK__TrnGatePa__GateP__7BB05806 FOREIGN KEY (GatePassId) REFERENCES dbo.TrnGatePass (GatePassId);
 
 -- The roles, the pages and which role opens which page.

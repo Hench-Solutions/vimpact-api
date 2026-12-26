@@ -20,7 +20,7 @@ async function saveInvoiceRow(
     `UPDATE dbo.TrnGatePass
      SET InvoiceNo = @InvoiceNo, InvoiceDate = @InvoiceDate, VendorName = @VendorName,
          Amount = @Amount, OcrStatus = @OcrStatus, OcrRawText = COALESCE(@RawText, OcrRawText)
-     WHERE GatePassId = @GatePassId`,
+     WHERE GatePassId = @GatePassId AND IsActive = 1`,
     {
       GatePassId: gatePassId,
       InvoiceNo: invoiceNo,
