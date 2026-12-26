@@ -545,6 +545,7 @@ INSERT INTO dbo.MstPage (PageKey, SectionTitle, [Title], [Path], [Description], 
   (N'gatepass.entries', N'Gate Pass', N'All Entries', N'/gatepass/all', N'Browse and open gate passes', 30, 0, 0),
   (N'gatepass.review', N'Gate Pass', N'Review Queue', N'/gatepass/review', N'OCR review and sign-off', 20, 1, 0),
   (N'reports.mis', N'Reports', N'Invoice Reconciliation', N'/reports/mis', N'Flipkart invoices traced to receipt, payment and bank', 70, 0, 0),
+  (N'reports.purchases', N'Reports', N'Purchase Vouchers', N'/reports/purchases', N'Every uploaded purchase voucher in one list', 80, 0, 0),
   (N'users.list', N'User Management', N'Users', N'/users', N'Manage staff and guards', 40, 0, 1),
   (N'users.roles', N'User Management', N'Roles & Pages', N'/users/roles', N'Choose which pages each role sees', 50, 0, 1);
 
@@ -555,6 +556,7 @@ INSERT INTO dbo.MapRolePage (RoleKey, PageKey) VALUES
   (N'Admin', N'gatepass.entries'),
   (N'Admin', N'gatepass.review'),
   (N'Admin', N'reports.mis'),
+  (N'Admin', N'reports.purchases'),
   (N'Admin', N'users.list'),
   (N'Admin', N'users.roles'),
   (N'DataEntryOperatorInw', N'dashboard'),
@@ -563,9 +565,11 @@ INSERT INTO dbo.MapRolePage (RoleKey, PageKey) VALUES
   (N'Finance', N'dashboard'),
   (N'Finance', N'data.uploads'),
   (N'Finance', N'reports.mis'),
+  (N'Finance', N'reports.purchases'),
   (N'OfficeStaff', N'dashboard'),
   (N'OfficeStaff', N'data.uploads'),
   (N'OfficeStaff', N'dispatch.labels'),
   (N'OfficeStaff', N'gatepass.entries'),
   (N'OfficeStaff', N'gatepass.review'),
-  (N'OfficeStaff', N'reports.mis');
+  (N'OfficeStaff', N'reports.mis'),
+  (N'OfficeStaff', N'reports.purchases');

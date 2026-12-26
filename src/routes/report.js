@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { Router } from "express";
 
 import { requirePage } from "../middleware/auth.js";
+import { listPurchases, purchaseItems } from "../services/purchases.js";
 import {
   outstanding,
   reconciliation,
@@ -14,6 +15,16 @@ import { PAGES } from "../utils/constants.js";
 import { ok, sendEnvelope } from "../utils/response.js";
 
 const router = Router();
+
+// Its own page, so it comes before the reconciliation's check below.
+const purchasesPage = requirePage(PAGES.purchases);
+router.get("/purchases", purchasesPage, async (req, res) => {
+  return sendEnvelope(res, await listPurchases(req.query));
+});
+router.get("/purchases/items", purchasesPage, async (req, res) => {
+  return sendEnvelope(res, await purchaseItems(req.query));
+});
+
 router.use(requirePage(PAGES.reconciliation));
 
 /** The one reply that grows with the data; Vercel refuses replies over 4.5 MB. */

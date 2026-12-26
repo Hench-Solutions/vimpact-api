@@ -126,6 +126,8 @@ const otherPaths = {
     "The sums behind one invoice's status",
     { body: { bill: "INV/1" } },
   ),
+  "/Report/purchases": get("Report", "Every purchase voucher, one page"),
+  "/Report/purchases/items": get("Report", "The items of one voucher"),
   "/Report/parties": get("Report", "The main parties"),
   "/Report/outstanding": get(
     "Report",

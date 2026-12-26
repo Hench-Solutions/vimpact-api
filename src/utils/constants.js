@@ -26,6 +26,7 @@ export const PAGES = {
   dataUploads: "data.uploads",
   labels: "dispatch.labels",
   reconciliation: "reports.mis",
+  purchases: "reports.purchases",
 };
 
 export const MSG_SUCCESS = "Record found.";

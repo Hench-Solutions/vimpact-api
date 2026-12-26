@@ -10,7 +10,8 @@ export const PAGE_ROWS = `
 ('users.roles',      'User Management', 'Roles & Pages',  '/users/roles',     'Choose which pages each role sees', 50, 0, 1),
 ('dispatch.labels',  'Dispatch',        'Label Printing', '/dispatch/labels', 'Print box labels from Excel',       60, 0, 0),
 ('data.uploads',     'Data Uploads',    'Data Uploads',   '/data-uploads',    'Upload bank, GRN and payout files', 65, 0, 0),
-('reports.mis',      'Reports',         'Invoice Reconciliation',    '/reports/mis',     'Management reports',                70, 1, 0)
+('reports.mis',      'Reports',         'Invoice Reconciliation',    '/reports/mis',     'Management reports',                70, 1, 0),
+('reports.purchases', 'Reports',        'Purchase Vouchers', '/reports/purchases', 'Every uploaded purchase voucher', 80, 0, 0)
 `;
 
 export const ROLE_ROWS = `
@@ -31,6 +32,7 @@ export const ROLE_PAGE_ROWS = `
 ('Admin',       'dispatch.labels'),
 ('Admin',       'data.uploads'),
 ('Admin',       'reports.mis'),
+('Admin',       'reports.purchases'),
 ('OfficeStaff', 'dashboard'),
 ('OfficeStaff', 'gatepass.review'),
 ('OfficeStaff', 'gatepass.entries'),

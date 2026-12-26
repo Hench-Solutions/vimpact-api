@@ -4,7 +4,8 @@ import { execute, query } from "../../db/index.js";
 import { searchText } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
 
-const CURRENT =
+/** Purchase lines that count: not replaced, and of a finished upload. */
+export const CURRENT =
   "IsActive = 1 AND DumpId IN (SELECT DumpId FROM dbo.TrnDump WHERE IsActive = 1 AND Status = 'completed')";
 const CHUNK = 500;
 const SEARCH_LIMIT = 20;
@@ -26,7 +27,7 @@ const nameKey = (value) =>
     .trim();
 
 /** A voucher's lines with their GST, to the paisa. */
-const totalOf = (row) =>
+export const totalOf = (row) =>
   Math.round((Number(row.Amount || 0) + Number(row.GstAmount || 0)) * 100) /
   100;
 

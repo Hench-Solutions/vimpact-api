@@ -39,6 +39,8 @@ const ENDPOINTS = [
   ["upload rows", "/Dump/1/rows", undefined, OFFICE_WITH_UPLOADS],
   ["upload file", "/Dump/1/file", undefined, OFFICE_WITH_UPLOADS],
   ["upload actions", "/Dump", { Mode: "Other" }, OFFICE_WITH_UPLOADS],
+  ["purchase vouchers", "/Report/purchases", undefined, ADMIN],
+  ["voucher items", "/Report/purchases/items", undefined, ADMIN],
   ["guard history", "/GatePass/list", undefined, GUARD],
   ["guard actions", "/GatePass", { Mode: "none" }, GUARD],
 ];
