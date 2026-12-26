@@ -1,5 +1,5 @@
-// A gate pass is verified when its invoice number and vendor are in the Purchase
-// Voucher dump: the same bill number from the same supplier.
+// A gate pass is verified when its invoice number and amount are both in the
+// Purchase Voucher dump. The party name is typed by hand, so it is not compared.
 import { execute, query } from "../../db/index.js";
 import { searchText } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
@@ -25,37 +25,40 @@ const nameKey = (value) =>
     .replace(/\s+/g, " ")
     .trim();
 
-/** One name inside the other, as whole words; a letter or two proves nothing. */
-const sameName = (a, b) =>
-  a.length >= 3 &&
-  b.length >= 3 &&
-  (` ${a} `.includes(` ${b} `) || ` ${b} `.includes(` ${a} `));
+/** A voucher's lines with their GST, to the paisa. */
+const totalOf = (row) =>
+  Math.round((Number(row.Amount || 0) + Number(row.GstAmount || 0)) * 100) /
+  100;
 
-/** Supplier names by bill number, over every live purchase upload. */
+/** Bill totals with GST by bill number, over every live purchase upload. */
 async function loadVouchers() {
   // shortcut: every voucher is read; index by bill number when a year of files makes it slow.
   const { recordset } = await query(
-    `SELECT DISTINCT BillNo, Particulars FROM dbo.TrnDumpPurchaseRow WHERE ${CURRENT}`,
+    `SELECT BillNo, Particulars, SUM(Amount) AS Amount, SUM(GstAmount) AS GstAmount
+     FROM dbo.TrnDumpPurchaseRow WHERE ${CURRENT}
+     GROUP BY BillNo, Particulars`,
   );
   const vouchers = new Map();
-  for (const { BillNo, Particulars } of recordset) {
-    const key = billKey(BillNo);
-    vouchers.set(key, [...(vouchers.get(key) ?? []), nameKey(Particulars)]);
+  for (const row of recordset) {
+    const key = billKey(row.BillNo);
+    vouchers.set(key, [...(vouchers.get(key) ?? []), totalOf(row)]);
   }
   return vouchers;
 }
 
-function isVerified(vouchers, invoiceNo, vendorName) {
-  const key = billKey(invoiceNo);
-  if (!key) return false;
-  const vendor = nameKey(vendorName);
-  return (vouchers.get(key) ?? []).some((name) => sameName(name, vendor));
+function isVerified(vouchers, { InvoiceNo, Amount }) {
+  const key = billKey(InvoiceNo);
+  if (!key || Amount == null) return false;
+  // Bills are rounded to the rupee; BUSY's lines add up to the paisa.
+  return (vouchers.get(key) ?? []).some(
+    (total) => Math.abs(total - Number(Amount)) < 1,
+  );
 }
 
 /** Checks one pass against the dump and saves the result; never throws. */
-export async function verifyPass(gatePassId, invoiceNo, vendorName) {
+export async function verifyPass(gatePassId, invoice) {
   try {
-    const verified = isVerified(await loadVouchers(), invoiceNo, vendorName);
+    const verified = isVerified(await loadVouchers(), invoice);
     await execute(
       "UPDATE dbo.TrnGatePass SET InvoiceVerified = @Verified WHERE GatePassId = @GatePassId",
       { GatePassId: gatePassId, Verified: verified ? 1 : 0 },
@@ -72,12 +75,11 @@ export async function recheckPasses() {
   try {
     const vouchers = await loadVouchers();
     const { recordset } = await query(
-      `SELECT GatePassId, InvoiceNo, VendorName, InvoiceVerified
+      `SELECT GatePassId, InvoiceNo, Amount, InvoiceVerified
        FROM dbo.TrnGatePass WHERE IsActive = 1 AND InvoiceNo IS NOT NULL`,
     );
     const changed = recordset.filter(
-      (p) =>
-        isVerified(vouchers, p.InvoiceNo, p.VendorName) !== !!p.InvoiceVerified,
+      (p) => isVerified(vouchers, p) !== !!p.InvoiceVerified,
     );
     for (const verified of [true, false]) {
       const ids = changed
@@ -142,10 +144,7 @@ export async function searchPurchases(invoiceNo, vendorName) {
       billNo: row.BillNo,
       supplier: row.Particulars,
       date: row.VoucherDate,
-      total:
-        Math.round(
-          (Number(row.Amount || 0) + Number(row.GstAmount || 0)) * 100,
-        ) / 100,
+      total: totalOf(row),
       itemCount: Number(row.ItemCount),
     }));
   return succeeded({ items });

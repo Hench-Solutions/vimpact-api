@@ -1009,28 +1009,37 @@ describe("gate passes checked against purchase vouchers", () => {
       await call(`/GatePass/all?page=1&pending=${filter}`, { as: 1 })
     ).obj.items.map((i) => [i.gatePassId, i.invoiceStatus]);
   // PURCHASE_LINES[2]: bill 1820 from TEST SUPPLIER TWO.
-  const seen = { InvoiceNo: " 1820 ", VendorName: "Test Supplier Two (Pune)" };
+  const total = PURCHASE_LINES[2].at(-2) + PURCHASE_LINES[2].at(-1);
+  const seen = { InvoiceNo: " 1820 ", Amount: total };
 
-  test("a saved invoice is verified only when its bill and supplier are in the dump", async () => {
-    expect((await save(seen)).obj).toEqual({ invoiceStatus: "review" });
+  test("a saved invoice is verified only when its number and amount are in the dump", async () => {
+    const result = async (fields, id) =>
+      (await save(fields, id)).obj.invoiceStatus;
+    expect(await result(seen)).toBe("review");
     await upload("purchase", workbook(purchaseGrid()));
     // The pass was saved first: the upload turns it verified.
     expect(status().InvoiceVerified).toBe(1);
-    expect((await save(seen, 11)).obj).toEqual({ invoiceStatus: "verified" });
-    // Same bill number, another supplier; and a bill that is not there.
-    expect((await save({ ...seen, VendorName: "Someone Else" })).obj).toEqual({
-      invoiceStatus: "review",
-    });
-    // A single letter is inside many names and proves nothing.
-    expect((await save({ ...seen, VendorName: "T" })).obj).toEqual({
-      invoiceStatus: "review",
-    });
-    expect((await save({ ...seen, InvoiceNo: "9999" })).obj).toEqual({
-      invoiceStatus: "review",
-    });
-    expect((await save({ VendorName: "x" })).obj).toEqual({
-      invoiceStatus: "awaiting",
-    });
+    // The party name does not matter: missing, misspelt or another one.
+    expect(await result(seen, 11)).toBe("verified");
+    expect(await result({ ...seen, VendorName: "Someone Else" })).toBe(
+      "verified",
+    );
+    // The number alone, even with the right party, is not enough.
+    const party = { InvoiceNo: "1820", VendorName: "TEST SUPPLIER TWO" };
+    expect(await result(party)).toBe("review");
+    expect(await result({ ...party, Amount: total + 1 })).toBe("review");
+    // Nor is the amount under another number, or under none.
+    expect(await result({ ...seen, InvoiceNo: "9999" })).toBe("review");
+    expect(await result({ Amount: total })).toBe("awaiting");
+  });
+
+  test("the amount is the whole bill with GST, and may be rounded to the rupee", async () => {
+    // P/1 has two lines, 200.60 in all.
+    await save({ InvoiceNo: "P/1", Amount: 201 });
+    await save({ InvoiceNo: "P/1", Amount: 199 }, 11);
+    await upload("purchase", workbook(purchaseGrid()));
+    expect(status().InvoiceVerified).toBe(1);
+    expect(status(11).InvoiceVerified).toBe(0);
   });
 
   test("the list tells awaiting, review and verified apart, and deleting the upload undoes it", async () => {

@@ -151,7 +151,10 @@ export async function saveInvoice(
     null,
   );
   if (rows === 0) return refused("Gate pass not found.");
-  const verified = await verifyPass(gatePassId, invoiceNo ?? null, vendorName);
+  const verified = await verifyPass(gatePassId, {
+    InvoiceNo: invoiceNo,
+    Amount: amount,
+  });
   return succeeded(
     {
       invoiceStatus: passInvoiceStatus({
