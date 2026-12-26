@@ -4,6 +4,7 @@ import { Router } from "express";
 
 import { requirePage } from "../middleware/auth.js";
 import { listPurchases, purchaseItems } from "../services/purchases.js";
+import { receiptReport } from "../services/receiptReport.js";
 import {
   outstanding,
   reconciliation,
@@ -16,18 +17,7 @@ import { ok, sendEnvelope } from "../utils/response.js";
 
 const router = Router();
 
-// Its own page, so it comes before the reconciliation's check below.
-const purchasesPage = requirePage(PAGES.purchases);
-router.get("/purchases", purchasesPage, async (req, res) => {
-  return sendEnvelope(res, await listPurchases(req.query));
-});
-router.get("/purchases/items", purchasesPage, async (req, res) => {
-  return sendEnvelope(res, await purchaseItems(req.query));
-});
-
-router.use(requirePage(PAGES.reconciliation));
-
-/** The one reply that grows with the data; Vercel refuses replies over 4.5 MB. */
+/** For replies that grow with the data; Vercel refuses replies over 4.5 MB. */
 function compressed(req, res, next) {
   const plain = res.json.bind(res);
   res.json = (body) => {
@@ -38,6 +28,26 @@ function compressed(req, res, next) {
   };
   next();
 }
+
+// Their own pages, so they come before the reconciliation's check below.
+const purchasesPage = requirePage(PAGES.purchases);
+router.get("/purchases", purchasesPage, async (req, res) => {
+  return sendEnvelope(res, await listPurchases(req.query));
+});
+router.get("/purchases/items", purchasesPage, async (req, res) => {
+  return sendEnvelope(res, await purchaseItems(req.query));
+});
+
+router.get(
+  "/receipts",
+  requirePage(PAGES.receipts),
+  compressed,
+  async (req, res) => {
+    return sendEnvelope(res, await receiptReport());
+  },
+);
+
+router.use(requirePage(PAGES.reconciliation));
 
 router.post("/reconciliation", compressed, async (req, res) => {
   return sendEnvelope(res, await reconciliation(req.body ?? {}));

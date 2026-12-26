@@ -41,6 +41,7 @@ const ENDPOINTS = [
   ["upload actions", "/Dump", { Mode: "Other" }, OFFICE_WITH_UPLOADS],
   ["purchase vouchers", "/Report/purchases", undefined, ADMIN],
   ["voucher items", "/Report/purchases/items", undefined, ADMIN],
+  ["receipt report", "/Report/receipts", undefined, ADMIN],
   ["guard history", "/GatePass/list", undefined, GUARD],
   ["guard actions", "/GatePass", { Mode: "none" }, GUARD],
 ];

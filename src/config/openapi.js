@@ -128,6 +128,10 @@ const otherPaths = {
   ),
   "/Report/purchases": get("Report", "Every purchase voucher, one page"),
   "/Report/purchases/items": get("Report", "The items of one voucher"),
+  "/Report/receipts": get(
+    "Report",
+    "Receipts by invoice with their payments, and the paid invoices no receipt has",
+  ),
   "/Report/parties": get("Report", "The main parties"),
   "/Report/outstanding": get(
     "Report",

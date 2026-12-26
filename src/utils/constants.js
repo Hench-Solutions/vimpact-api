@@ -27,6 +27,7 @@ export const PAGES = {
   labels: "dispatch.labels",
   reconciliation: "reports.mis",
   purchases: "reports.purchases",
+  receipts: "reports.receipts",
 };
 
 export const MSG_SUCCESS = "Record found.";

@@ -341,6 +341,9 @@ async function currentReport() {
   return report;
 }
 
+/** Every invoice's reconciled row, for the receipt report. */
+export const reconciledInvoices = async () => (await currentReport()).rows;
+
 /** After a file is saved: has the report ready before anyone opens it. */
 export async function prepareReport() {
   try {

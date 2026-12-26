@@ -54,7 +54,7 @@ function paymentFor(payments, book, bankRef) {
 }
 
 /**
- * Map of RowId to the three columns, for the lines of one upload in file order.
+ * Map of RowId to the three columns, for these lines in file order.
  * A payment or a deposit is given to one line only.
  */
 function matchReceipts(rows, payments, deposits) {
@@ -126,28 +126,38 @@ const CURRENT = `IsActive = 1 AND DumpId IN (SELECT DumpId FROM dbo.TrnDump WHER
 const recordset = async (text, params) =>
   (await query(text, params)).recordset || [];
 
-/** Fills the three columns of these receipt lines, in place. */
-export async function fillReceipts(items) {
-  const ids = [...new Set(items.map((item) => item.DumpId))];
-  if (!ids.length) return;
-  const [rows, payments, deposits] = await Promise.all([
-    // Every line of their uploads: who takes a payment depends on those before.
+const COLUMNS = `RowId, DumpId, BillNo, CONVERT(varchar(10), VoucherDate, 23) AS VoucherDate,
+         InvoiceNo, Account, Debit, Credit, Narration`;
+const BLANK = { PaidInBank: null, UtrNo: null, Diff: null };
+
+/** The payments and the bank deposits the lines are matched to. */
+const loadPaid = () =>
+  Promise.all([
     recordset(
-      `SELECT RowId, DumpId, BillNo, CONVERT(varchar(10), VoucherDate, 23) AS VoucherDate,
-         InvoiceNo, Account, Debit, Credit
-       FROM dbo.TrnDumpReceiptRow
-       WHERE DumpId IN (${ids.map((_, i) => `@Id${i}`).join(", ")})
-       ORDER BY RowId`,
-      Object.fromEntries(ids.map((id, i) => [`Id${i}`, id])),
-    ),
-    recordset(
-      `SELECT InvoiceNumber, PaymentAmount, UtrNumber FROM dbo.TrnDumpPayoutRow
+      `SELECT InvoiceNumber, PaymentAmount, UtrNumber,
+         CONVERT(varchar(10), InvoiceDate, 23) AS InvoiceDate
+       FROM dbo.TrnDumpPayoutRow
        WHERE ${CURRENT} AND InvoiceType <> 'CREDIT' AND PaymentAmount > 0`,
     ),
     recordset(
       `SELECT CONVERT(varchar(10), TxnDate, 23) AS TxnDate, RefNo, Deposit
        FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0`,
     ),
+  ]);
+
+/** Fills the three columns of these receipt lines, in place. */
+export async function fillReceipts(items) {
+  const ids = [...new Set(items.map((item) => item.DumpId))];
+  if (!ids.length) return;
+  const [rows, [payments, deposits]] = await Promise.all([
+    // Every line of their uploads: who takes a payment depends on those before.
+    recordset(
+      `SELECT ${COLUMNS} FROM dbo.TrnDumpReceiptRow
+       WHERE DumpId IN (${ids.map((_, i) => `@Id${i}`).join(", ")})
+       ORDER BY RowId`,
+      Object.fromEntries(ids.map((id, i) => [`Id${i}`, id])),
+    ),
+    loadPaid(),
   ]);
   const found = new Map(
     ids.flatMap((id) => [
@@ -158,6 +168,28 @@ export async function fillReceipts(items) {
       ),
     ]),
   );
-  const blank = { PaidInBank: null, UtrNo: null, Diff: null };
-  for (const item of items) Object.assign(item, found.get(item.RowId) ?? blank);
+  for (const item of items) Object.assign(item, found.get(item.RowId) ?? BLANK);
+}
+
+/**
+ * Every live receipt line, oldest first, filled as if all were one upload.
+ * InvoiceDate is the payment file's, which also has invoices never uploaded here.
+ */
+export async function currentReceipts() {
+  const [rows, [payments, deposits]] = await Promise.all([
+    recordset(
+      `SELECT ${COLUMNS} FROM dbo.TrnDumpReceiptRow
+       WHERE ${CURRENT} ORDER BY VoucherDate, RowId`,
+    ),
+    loadPaid(),
+  ]);
+  const found = matchReceipts(rows, payments, deposits);
+  const dates = new Map(
+    payments.map((p) => [billKey(billOf(p.InvoiceNumber)), p.InvoiceDate]),
+  );
+  return rows.map((row) => ({
+    ...row,
+    ...(found.get(row.RowId) ?? BLANK),
+    InvoiceDate: dates.get(billKey(row.InvoiceNo)) ?? null,
+  }));
 }

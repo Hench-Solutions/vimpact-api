@@ -38,6 +38,7 @@ describe("seeded access matches the old fixed menus", () => {
       "data.uploads",
       "reports.mis",
       "reports.purchases",
+      "reports.receipts",
     ]);
     expect(obj.roleName).toBe("Admin");
     expect((await call("/Me", { as: 3 })).obj.roleName).toBe("Dispatch");
