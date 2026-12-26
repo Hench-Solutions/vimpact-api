@@ -125,10 +125,52 @@ export async function listDumps(filters = {}, canDelete = false) {
     ),
   ]);
   return succeeded({
-    items: (result.recordset || []).map((row) => toDump(row, canDelete)),
+    items: await addRecordCounts(
+      (result.recordset || []).map((row) => toDump(row, canDelete)),
+    ),
     total: Number(count?.Cnt || 0),
     page,
     pageSize,
+  });
+}
+
+/**
+ * Adds how many records each upload holds and what they are called. A row is
+ * one record, except in a voucher file, where rows are the vouchers' lines.
+ */
+async function addRecordCounts(dumps) {
+  const counts = new Map();
+  const typeKeys = new Set(
+    dumps
+      .filter((d) => d.status === "completed" && readyType(d.typeKey)?.vouchers)
+      .map((d) => d.typeKey),
+  );
+  await Promise.all(
+    [...typeKeys].map(async (typeKey) => {
+      const { table, key } = readyType(typeKey);
+      const ids = dumps
+        .filter((d) => d.typeKey === typeKey)
+        .map((d) => d.dumpId);
+      const { recordset } = await query(
+        `SELECT DumpId, COUNT(*) AS Cnt FROM (
+           SELECT DumpId FROM dbo.${table}
+           WHERE DumpId IN (${ids.map((_, i) => `@d${i}`).join(", ")})
+           GROUP BY DumpId, ${key.join(", ")}
+         ) g GROUP BY DumpId`,
+        Object.fromEntries(ids.map((id, i) => [`d${i}`, id])),
+      );
+      for (const row of recordset) counts.set(row.DumpId, Number(row.Cnt));
+    }),
+  );
+  return dumps.map((d) => {
+    const type = readyType(d.typeKey);
+    const recordCount =
+      type?.vouchers ? (counts.get(d.dumpId) ?? null) : d.rowCount;
+    return {
+      ...d,
+      recordCount,
+      recordName: type?.records[recordCount === 1 ? 0 : 1] ?? null,
+    };
   });
 }
 
@@ -171,19 +213,14 @@ function viewColumns(type) {
 export async function getDump(value, canDelete = false) {
   const row = await findDump(value);
   if (!row) return refused(NOT_FOUND);
-  const dump = toDump(row, canDelete);
+  const [dump] = await addRecordCounts([toDump(row, canDelete)]);
   if (dump.status !== "completed") return succeeded(dump);
   const type = readyType(dump.typeKey);
   // Its rows a later upload replaced, and older rows it replaced.
   const counts = await queryFirst(
     `SELECT
        (SELECT COUNT(*) FROM dbo.${type.table} WHERE DumpId = @DumpId AND IsActive = 0) AS ReplacedRows,
-       (SELECT COUNT(*) FROM dbo.${type.table} WHERE ReplacedBy = @DumpId) AS ReplacedOlder${
-         type.group ?
-           `,
-       (SELECT COUNT(DISTINCT ${type.group.key}) FROM dbo.${type.table} WHERE DumpId = @DumpId) AS GroupCount`
-         : ""
-       }`,
+       (SELECT COUNT(*) FROM dbo.${type.table} WHERE ReplacedBy = @DumpId) AS ReplacedOlder`,
     { DumpId: dump.dumpId },
   );
   return succeeded({
@@ -193,8 +230,6 @@ export async function getDump(value, canDelete = false) {
     filledDownload: !!type.filled,
     replacedRows: Number(counts?.ReplacedRows || 0),
     replacedOlder: Number(counts?.ReplacedOlder || 0),
-    // Invoices in an invoice upload; its rows are their item lines.
-    invoiceCount: type.group ? Number(counts?.GroupCount || 0) : null,
   });
 }
 

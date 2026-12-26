@@ -609,12 +609,41 @@ describe("the same records uploaded again", () => {
   });
 });
 
+describe("an upload's size is its documents, not their lines", () => {
+  test("the list and the details agree; a bill number is counted per supplier", async () => {
+    const [label, , soda] = PURCHASE_LINES;
+    const sameBill = [...soda];
+    sameBill[1] = "P/1";
+    const { dumpId } = await upload(
+      "purchase",
+      workbook(purchaseGrid([label, PURCHASE_LINES[1], sameBill])),
+    );
+    const size = { rowCount: 3, recordCount: 2, recordName: "vouchers" };
+    expect(await one(dumpId)).toMatchObject(size);
+    expect((await get("/list")).obj.items[0]).toMatchObject(size);
+    // Still true once a later upload has replaced its rows.
+    await upload("purchase", workbook(purchaseGrid([label])));
+    const [later, first] = (await get("/list")).obj.items;
+    expect(first).toMatchObject(size);
+    expect(later).toMatchObject({ recordCount: 1, recordName: "voucher" });
+  });
+
+  test("each bank row is an entry, and a failed file has no count", async () => {
+    await upload("bank", bankFile());
+    await upload("purchase", workbook([["Wrong"], ["file"]]));
+    const [failed, bank] = (await get("/list")).obj.items;
+    expect(bank).toMatchObject({ recordCount: 3, recordName: "entries" });
+    expect(failed).toMatchObject({ rowCount: null, recordCount: null });
+  });
+});
+
 describe("invoice: one row per invoice, its items on request", () => {
   test("an upload's rows are its invoices with item count and totals", async () => {
     const dump = await upload("invoice", workbook(invoiceGrid()));
     expect(await one(dump.dumpId)).toMatchObject({
       rowCount: 3,
-      invoiceCount: 2,
+      recordCount: 2,
+      recordName: "invoices",
     });
     const rows = (await get(`/${dump.dumpId}/rows`)).obj;
     expect(rows.grouped).toBe(true);

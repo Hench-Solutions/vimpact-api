@@ -171,10 +171,12 @@ const RECEIPT_COLUMNS = [
  * Table and column names here are the only text ever placed in the upload SQL.
  * Labels are the client's document names. `periodColumn`: the document's own
  * date. `key`: a later upload with the same values replaces the older rows.
+ * `records`: what one and many of its records are called.
  */
 export const DUMP_TYPES = {
   bank: {
     label: "Bank Statement - HDFC",
+    records: ["entry", "entries"],
     table: "TrnDumpBankRow",
     columns: toColumns(BANK_COLUMNS),
     search: ["Narration", "RefNo"],
@@ -184,6 +186,7 @@ export const DUMP_TYPES = {
   },
   grn: {
     label: "IRN - Flipkart",
+    records: ["IRN", "IRNs"],
     table: "TrnDumpGrnRow",
     columns: toColumns(GRN_COLUMNS),
     search: [
@@ -198,6 +201,7 @@ export const DUMP_TYPES = {
   },
   payout: {
     label: "VPR - Flipkart",
+    records: ["payment", "payments"],
     table: "TrnDumpPayoutRow",
     columns: toColumns(PAYOUT_COLUMNS),
     search: ["InvoiceNumber", "CheckNumber", "UtrNumber", "PoNumber", "ErpId"],
@@ -207,6 +211,7 @@ export const DUMP_TYPES = {
   },
   invoice: {
     label: "Invoice",
+    records: ["invoice", "invoices"],
     table: "TrnDumpInvoiceRow",
     columns: toColumns(INVOICE_COLUMNS),
     search: ["BillNo", "PoNumber", "DocketNo", "SkuCode", "Particulars"],
@@ -239,6 +244,7 @@ export const DUMP_TYPES = {
   },
   return: {
     label: "Sales Return",
+    records: ["return", "returns"],
     table: "TrnDumpReturnRow",
     columns: toColumns(RETURN_COLUMNS),
     search: ["BillNo", "SaleBillNo", "Particulars", "ItemDetails"],
@@ -256,6 +262,7 @@ export const DUMP_TYPES = {
   },
   purchase: {
     label: "Purchase Voucher",
+    records: ["voucher", "vouchers"],
     table: "TrnDumpPurchaseRow",
     columns: toColumns(PURCHASE_COLUMNS),
     search: ["BillNo", "Particulars", "ItemDetails", "ItemGroup"],
@@ -275,6 +282,7 @@ export const DUMP_TYPES = {
   },
   receipt: {
     label: "Receipt Voucher",
+    records: ["voucher", "vouchers"],
     table: "TrnDumpReceiptRow",
     columns: toColumns(RECEIPT_COLUMNS),
     search: ["BillNo", "InvoiceNo", "Account", "Narration"],
