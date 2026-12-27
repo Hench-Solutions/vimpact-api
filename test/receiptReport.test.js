@@ -46,14 +46,13 @@ const invoice = (bill, date = "2026-10-01") =>
     Amount: 1000,
   });
 /** A payment in both the uploaded rows and the clean ones, seen in the bank. */
-const pay = (bill, date, amount, utr, invoiceDate = "2026-01-01") => {
+const pay = (bill, date, amount, utr) => {
   const ref = `20261001-29-${bill}`;
   add("TrnDumpPayoutRow", {
     DumpId: 2,
     ExcelRow: 1,
     IsActive: 1,
     InvoiceNumber: ref,
-    InvoiceDate: invoiceDate,
     InvoiceType: "STANDARD",
     PaymentAmount: amount,
     UtrNumber: utr,
@@ -108,26 +107,26 @@ beforeEach(() => {
 });
 
 describe("receipts against what was paid", () => {
-  test("by invoice date: money received and missed; no bank or rounding lines", async () => {
+  test("one row per paid or part paid invoice, by invoice date", async () => {
+    // Neither an invoice with no payment nor one never uploaded belongs here.
+    line(901, "2026-10-11", "RECP/4", "VIJ/4/2026-27", 60);
+    line(901, "2026-10-11", "RECP/L", "VIJ/9/2025-26", 50);
     expect(
       (await items()).map((r) => [
         r.invoiceNo,
         r.invoiceDate,
-        r.receiptNo,
-        r.receiptDate,
+        r.receipts.map(({ no, date }) => `${no} ${date}`).join(),
         r.gap,
       ]),
     ).toEqual([
-      ["VIJ/3/2026-27", "2026-10-01", "RECP/9", "2026-10-15", "unmatched"],
-      ["VIJ/2/2026-27", "2026-10-02", null, null, "missing"],
-      ["VIJ/1/2026-27", "2026-10-03", "RECP/1", "2026-10-10", null],
-      // Names no invoice, so it goes by its receipt's date.
-      [null, null, "RECP/0", "2026-10-09", "unmatched"],
+      ["VIJ/3/2026-27", "2026-10-01", "RECP/9 2026-10-15", "unmatched"],
+      ["VIJ/2/2026-27", "2026-10-02", "", "missing"],
+      ["VIJ/1/2026-27", "2026-10-03", "RECP/1 2026-10-10", null],
     ]);
     expect((await report()).obj.receiptsUpTo).toBe("2026-10-15");
   });
 
-  test("a recorded line has the bank's three columns, a missed one its payment", async () => {
+  test("a recorded invoice has the bank's three columns, a missed one its payment", async () => {
     const [unmatched, missing, recorded] = await items();
     expect(recorded).toMatchObject({
       amount: 1180,
@@ -147,38 +146,48 @@ describe("receipts against what was paid", () => {
     expect(unmatched).toMatchObject({ paid: null, diff: null, settled: 1180 });
   });
 
-  test("an invoice from before the uploads has the payment file's date", async () => {
-    pay("VIJ/9/2025-26", "2026-10-05", 50, "UTR10000009", "2026-03-11");
-    line(901, "2026-10-05", "RECP/L", "VIJ/9/2025-26", 50);
-    line(901, "2026-10-02", "RECP/M", null, 5);
-    expect(
-      (await items()).slice(0, 4).map((r) => [r.receiptNo, r.invoiceDate]),
-    ).toEqual([
-      ["RECP/L", "2026-03-11"],
-      ["RECP/9", "2026-10-01"],
-      // The missed VIJ/2 and RECP/M are both of 2 October; the unnamed is first.
-      ["RECP/M", null],
-      [null, "2026-10-02"],
-    ]);
+  test("an invoice's receipts are added up in one row", async () => {
+    pay("VIJ/1/2026-27", "2026-10-20", 20.1, "UTR10000004");
+    line(902, "2026-10-20", "RECP/10", "VIJ/1/2026-27", 20, {
+      Narration: "Balance",
+    });
+    // Twice in one voucher: it is still one receipt.
+    line(902, "2026-10-20", "RECP/10", "VIJ/1/2026-27", 5);
+    pay("VIJ/1/2026-27", "2026-10-20", 5, "UTR10000004");
+    expect((await items()).at(-1)).toMatchObject({
+      invoiceNo: "VIJ/1/2026-27",
+      receipts: [
+        { no: "RECP/1", date: "2026-10-10" },
+        { no: "RECP/10", date: "2026-10-20" },
+      ],
+      amount: 1205,
+      narration: "Balance",
+      paid: 1205.5,
+      utr: "UTR10000001, UTR10000004",
+      diff: -0.5,
+      gap: null,
+    });
   });
 
-  test("one invoice's receipts stay together, invoices in number order", async () => {
-    invoice("VIJ/10/2026-27", "2026-10-01");
-    line(901, "2026-10-08", "RECP/A", "VIJ/10/2026-27", 5);
-    line(901, "2026-10-20", "RECP/B", "VIJ/3/2026-27", 5);
-    expect((await items()).slice(0, 3).map((r) => r.receiptNo)).toEqual([
-      "RECP/9",
-      "RECP/B",
-      "RECP/A",
-    ]);
-  });
-
-  test("a payment is given to one line, even across uploads", async () => {
+  test("a payment is given to one receipt, even across uploads", async () => {
     line(902, "2026-10-16", "RECP/10", "VIJ/1/2026-27", 1180);
-    const both = (await items()).filter((r) => r.invoiceNo === "VIJ/1/2026-27");
-    expect(both.map((r) => [r.paid, r.gap])).toEqual([
-      [1180.4, null],
-      [null, "unmatched"],
+    // One of its receipts has no payment, so no sum of them can be compared.
+    expect((await items()).at(-1)).toMatchObject({
+      amount: 2360,
+      paid: null,
+      diff: null,
+      gap: "unmatched",
+    });
+  });
+
+  test("invoices of one day are in number order", async () => {
+    invoice("VIJ/10/2026-27", "2026-10-02");
+    pay("VIJ/10/2026-27", "2026-10-12", 9, "UTR10000010");
+    expect((await items()).map((r) => r.invoiceNo)).toEqual([
+      "VIJ/3/2026-27",
+      "VIJ/2/2026-27",
+      "VIJ/10/2026-27",
+      "VIJ/1/2026-27",
     ]);
   });
 

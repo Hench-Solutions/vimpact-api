@@ -134,9 +134,7 @@ const BLANK = { PaidInBank: null, UtrNo: null, Diff: null };
 const loadPaid = () =>
   Promise.all([
     recordset(
-      `SELECT InvoiceNumber, PaymentAmount, UtrNumber,
-         CONVERT(varchar(10), InvoiceDate, 23) AS InvoiceDate
-       FROM dbo.TrnDumpPayoutRow
+      `SELECT InvoiceNumber, PaymentAmount, UtrNumber FROM dbo.TrnDumpPayoutRow
        WHERE ${CURRENT} AND InvoiceType <> 'CREDIT' AND PaymentAmount > 0`,
     ),
     recordset(
@@ -171,10 +169,7 @@ export async function fillReceipts(items) {
   for (const item of items) Object.assign(item, found.get(item.RowId) ?? BLANK);
 }
 
-/**
- * Every live receipt line, oldest first, filled as if all were one upload.
- * InvoiceDate is the payment file's, which also has invoices never uploaded here.
- */
+/** Every live receipt line, oldest first, filled as if all were one upload. */
 export async function currentReceipts() {
   const [rows, [payments, deposits]] = await Promise.all([
     recordset(
@@ -184,12 +179,5 @@ export async function currentReceipts() {
     loadPaid(),
   ]);
   const found = matchReceipts(rows, payments, deposits);
-  const dates = new Map(
-    payments.map((p) => [billKey(billOf(p.InvoiceNumber)), p.InvoiceDate]),
-  );
-  return rows.map((row) => ({
-    ...row,
-    ...(found.get(row.RowId) ?? BLANK),
-    InvoiceDate: dates.get(billKey(row.InvoiceNo)) ?? null,
-  }));
+  return rows.map((row) => ({ ...row, ...(found.get(row.RowId) ?? BLANK) }));
 }

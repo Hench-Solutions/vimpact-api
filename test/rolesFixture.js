@@ -12,7 +12,7 @@ export const PAGE_ROWS = `
 ('data.uploads',     'Data Uploads',    'Data Uploads',   '/data-uploads',    'Upload bank, GRN and payout files', 65, 0, 0),
 ('reports.mis',      'Reports',         'Invoice Reconciliation',    '/reports/mis',     'Management reports',                70, 1, 0),
 ('reports.purchases', 'Reports',        'Purchase Vouchers', '/reports/purchases', 'Every uploaded purchase voucher', 80, 0, 0),
-('reports.receipts', 'Reports',         'Missing Receipt & Gaps', '/reports/receipts', 'Paid invoices with no receipt', 90, 0, 0)
+('reports.receipts', 'Reports',         'Receipt Check', '/reports/receipts', 'Paid invoices checked against their receipts', 90, 0, 0)
 `;
 
 export const ROLE_ROWS = `

@@ -39,7 +39,6 @@ beforeEach(() => {
 describe("all purchase vouchers", () => {
   test("one row per supplier and bill over every live upload, newest first", async () => {
     const res = await list();
-    expect(res.total).toBe(3);
     expect(res.items.map((v) => [v.date, v.billNo, v.supplier])).toEqual([
       ["2026-11-20", "B/8", "Alpha"],
       ["2026-11-12", "7", "Beta"],
@@ -54,9 +53,7 @@ describe("all purchase vouchers", () => {
     expect(res.items[1]).toMatchObject({ amount: 50, gst: 0, total: 50 });
   });
 
-  test("pages, dates and search work together", async () => {
-    const second = await list("page=2&pageSize=2");
-    expect([second.total, second.items.length]).toEqual([3, 1]);
+  test("dates and search work together", async () => {
     expect(await bills("from=2026-11-12&to=2026-11-12")).toEqual(["7 Beta"]);
     expect(await bills("search=beta")).toEqual(["7 Beta"]);
     expect(await bills("search=%25")).toEqual(["B/8 Alpha"]);

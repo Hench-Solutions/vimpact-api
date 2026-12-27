@@ -546,7 +546,7 @@ INSERT INTO dbo.MstPage (PageKey, SectionTitle, [Title], [Path], [Description], 
   (N'gatepass.review', N'Gate Pass', N'Review Queue', N'/gatepass/review', N'OCR review and sign-off', 20, 1, 0),
   (N'reports.mis', N'Reports', N'Invoice Reconciliation', N'/reports/mis', N'Flipkart invoices traced to receipt, payment and bank', 70, 0, 0),
   (N'reports.purchases', N'Reports', N'Purchase Vouchers', N'/reports/purchases', N'Every uploaded purchase voucher in one list', 80, 0, 0),
-  (N'reports.receipts', N'Reports', N'Missing Receipt & Gaps', N'/reports/receipts', N'Paid invoices with no receipt, and receipts that differ', 90, 0, 0),
+  (N'reports.receipts', N'Reports', N'Receipt Check', N'/reports/receipts', N'Paid invoices checked against their receipts', 90, 0, 0),
   (N'users.list', N'User Management', N'Users', N'/users', N'Manage staff and guards', 40, 0, 1),
   (N'users.roles', N'User Management', N'Roles & Pages', N'/users/roles', N'Choose which pages each role sees', 50, 0, 1);
 

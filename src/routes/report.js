@@ -31,7 +31,7 @@ function compressed(req, res, next) {
 
 // Their own pages, so they come before the reconciliation's check below.
 const purchasesPage = requirePage(PAGES.purchases);
-router.get("/purchases", purchasesPage, async (req, res) => {
+router.get("/purchases", purchasesPage, compressed, async (req, res) => {
   return sendEnvelope(res, await listPurchases(req.query));
 });
 router.get("/purchases/items", purchasesPage, async (req, res) => {
