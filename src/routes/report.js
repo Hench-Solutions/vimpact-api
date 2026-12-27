@@ -58,7 +58,7 @@ router.post("/reconciliation/working", async (req, res) => {
 });
 
 router.get("/outstanding", async (req, res) => {
-  return sendEnvelope(res, await outstanding());
+  return sendEnvelope(res, await outstanding(req.query));
 });
 
 router.get("/parties", async (req, res) => {

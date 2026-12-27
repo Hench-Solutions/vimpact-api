@@ -136,6 +136,12 @@ const otherPaths = {
   "/Report/outstanding": get(
     "Report",
     "Money received and outstanding, by status, month and age",
+    {
+      params: [
+        query("from", { type: "string", format: "date" }),
+        query("to", { type: "string", format: "date" }),
+      ],
+    },
   ),
   "/Report/settings": {
     ...get("Report", "Days before a wait is pending or due"),
@@ -521,7 +527,12 @@ export const openApiSpec = {
         tags: ["Dashboard"],
         summary: "Figures for the pages this role has",
         description:
-          "gatePasses is present with the Gate Pass Entries page; users with the Users page. The reconciliation figures are at /Report/outstanding.",
+          "gatePasses is present with the Gate Pass Entries page; users with the Users page. from, to and tz (minutes ahead of UTC) limit the gate passes to those days. The reconciliation figures are at /Report/outstanding.",
+        parameters: [
+          query("from", { type: "string", format: "date" }),
+          query("to", { type: "string", format: "date" }),
+          query("tz", { type: "integer" }),
+        ],
         ...secured,
         responses: {
           200: okBody({

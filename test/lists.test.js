@@ -153,6 +153,34 @@ describe("dashboard", () => {
     expect(obj.users).toMatchObject({ active: 6, guards: 2 });
   });
 
+  test("counts the gate passes made on the chosen days of the viewer", async () => {
+    const of = async (query) =>
+      (await call(`/Dashboard?${query}`, { as: 1 })).obj;
+    const range = `from=${day(3)}&to=${day(1)}&tz=0`;
+    expect((await of(range)).gatePasses).toMatchObject({
+      untagged: 3,
+      total: 3,
+    });
+    expect((await of(`from=${day(0)}&tz=0`)).gatePasses.total).toBe(1);
+    expect((await of("to=2001-01-01")).gatePasses).toEqual({
+      untagged: 0,
+      total: 0,
+      oldest: null,
+    });
+    // Users are who is active now, whatever the dates.
+    expect((await of(range)).users).toMatchObject({ active: 6 });
+
+    // 20:00 UTC on 1 May is already 2 May in India.
+    db.db.run(
+      "UPDATE TrnGatePass SET CreatedAt = '2020-05-01 20:00:00' WHERE GatePassId = 100",
+    );
+    const onTheDay = async (date, tz) =>
+      (await of(`from=${date}&to=${date}&tz=${tz}`)).gatePasses.total;
+    expect(await onTheDay("2020-05-02", 330)).toBe(1);
+    expect(await onTheDay("2020-05-01", 330)).toBe(0);
+    expect(await onTheDay("2020-05-01", 0)).toBe(1);
+  });
+
   test("only includes data for pages the role has", async () => {
     const office = (await dashboard(2)).obj;
     expect(office.gatePasses).toBeDefined();

@@ -701,6 +701,7 @@ describe("POST /Report/reconciliation", () => {
       overdue: { days: 60, to: "2026-09-05", count: 0, amount: 0 },
       party: "Flipkart",
       from: "2026-11-01",
+      to: null,
       upTo: {
         invoice: "2026-12-02",
         irn: null,
@@ -725,6 +726,37 @@ describe("POST /Report/reconciliation", () => {
       count: 1,
       amount: 118,
     });
+  });
+
+  test("the dashboard figures can be for the invoices of some dates", async () => {
+    bill(1, 100, "2026-09-01"); // 118, over 60 days old
+    bill(3, 100, "2026-09-05"); // the same
+    bill(4, 200, "2026-12-02"); // 236
+    sync();
+    const of = async (query) =>
+      (await call(`/Report/outstanding${query}`, { as: 1 })).obj;
+
+    const september = await of("?from=2026-09-01&to=2026-09-04");
+    expect(september).toMatchObject({
+      unpaid: { count: 1, amount: 118 },
+      months: [{ month: "2026-09", invoices: 1, pending: 118 }],
+      // Its link must not open invoices past the chosen dates.
+      overdue: { to: "2026-09-04", count: 1, amount: 118 },
+      from: "2026-09-01",
+      to: "2026-09-04",
+    });
+    // How far each file reaches does not depend on the dates.
+    expect(september.upTo.invoice).toBe("2026-12-02");
+
+    expect(await of("?from=2026-10-01&to=2026-10-31")).toMatchObject({
+      unpaid: { count: 0, amount: 0 },
+      statuses: [],
+      months: [],
+      from: "2026-10-01",
+      to: "2026-10-31",
+    });
+    // Anything that is not a day is ignored.
+    expect((await of("?from=soon&to=2026-13-01")).unpaid.count).toBe(3);
   });
 
   test("is for the Invoice Reconciliation page only, and needs something to look for", async () => {

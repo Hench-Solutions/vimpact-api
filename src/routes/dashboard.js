@@ -8,7 +8,7 @@ import { sendEnvelope } from "../utils/response.js";
 const router = Router();
 
 router.get("/", requirePage(PAGES.dashboard), async (req, res) => {
-  return sendEnvelope(res, await getDashboard(req.user));
+  return sendEnvelope(res, await getDashboard(req.user, req.query));
 });
 
 export default router;

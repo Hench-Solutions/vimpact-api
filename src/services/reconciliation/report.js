@@ -397,8 +397,11 @@ const OVERDUE_DAYS = 60;
  * or partly paid) with what is still to be received, held back money included,
  * in all, by status, by age and by invoice month beside what the bank received,
  * and the last date each upload reaches.
+ * filters: { from, to }, invoice dates; all invoices without them.
  */
-export async function outstanding() {
+export async function outstanding(filters = {}) {
+  const from = realDay(filters.from);
+  const to = realDay(filters.to);
   const [report, dates] = await Promise.all([
     currentReport(),
     queryFirst(
@@ -408,8 +411,12 @@ export async function outstanding() {
          (SELECT CONVERT(varchar(10), MAX(ReturnDate), 23) FROM dbo.TrnNormReturn) AS SalesReturn`,
     ),
   ]);
+  const inRange = report.rows.filter(
+    (row) =>
+      (!from || row.InvoiceDate >= from) && (!to || row.InvoiceDate <= to),
+  );
   // Fully paid and fully returned invoices await nothing; untracked ones are unknown.
-  const open = report.rows.filter(
+  const open = inRange.filter(
     (row) => !row.Status.startsWith("Fully ") && row.Status !== NOT_TRACKED,
   );
   const total = (list) => ({
@@ -419,7 +426,7 @@ export async function outstanding() {
   const partly = (row) => row.Status.startsWith("Partly paid");
   const received = (list) =>
     list.reduce((sum, row) => sum + cents(row.Paid ?? 0), 0) / 100;
-  const tracked = report.rows.filter((row) => row.Status !== NOT_TRACKED);
+  const tracked = inRange.filter((row) => row.Status !== NOT_TRACKED);
   const monthOf = (row) => row.InvoiceDate.slice(0, 7);
   const months = [...new Set(tracked.map(monthOf))].sort();
   const lastOverdue = new Date(
@@ -427,6 +434,7 @@ export async function outstanding() {
   )
     .toISOString()
     .slice(0, 10);
+  const overdueTo = to && to < lastOverdue ? to : lastOverdue;
   return succeeded({
     unpaid: total(open.filter((row) => !partly(row))),
     partlyPaid: total(open.filter(partly)),
@@ -447,11 +455,12 @@ export async function outstanding() {
     }),
     overdue: {
       days: OVERDUE_DAYS,
-      to: lastOverdue,
-      ...total(open.filter((row) => row.InvoiceDate <= lastOverdue)),
+      to: overdueTo,
+      ...total(open.filter((row) => row.InvoiceDate <= overdueTo)),
     },
     party: TRACKED_PARTY,
-    from: report.rows[0]?.InvoiceDate ?? null,
+    from: from ?? inRange[0]?.InvoiceDate ?? null,
+    to,
     upTo: {
       invoice: dates?.Invoice ?? null,
       irn: report.asOf,
