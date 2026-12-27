@@ -170,6 +170,7 @@ function run(sql, params = {}) {
           .join(", ")} FROM json_each(${json})`,
     )
     .replace(/ WITH \(INDEX\(\w+\)\)/g, "")
+    .replace(/\bLEN\(/g, "length(")
     .replace(/SELECT @@ROWCOUNT AS Changed/g, "SELECT changes() AS Changed")
     .replace(
       /\(SELECT TOP 1 ([\w.]+)( FROM [^()]*?ORDER BY \w+)\)/g,

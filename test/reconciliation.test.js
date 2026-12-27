@@ -771,6 +771,76 @@ describe("POST /Report/reconciliation", () => {
       expect((await ask({ from: "2026-11-01" }, as)).status).toBe(403);
   });
 
+  const operational = (filters = { from: "2026-04-01" }, as = 2) =>
+    call("/Report/operational", { as, body: filters });
+
+  test("the operational report has only overdue ones, and no money received", async () => {
+    bill(1, 100, "2026-10-01"); // paid in full
+    paid(1);
+    deposit(1);
+    bill(3, 100, "2026-10-01"); // no IRN, long past the wait
+    bill(4, 100, "2026-11-04"); // still within it
+    bill(5, 100, "2026-10-02"); // IRN, no payment past the wait
+    insert("TrnDumpGrnRow", dump("grn"), {
+      IrnId: "IRN5",
+      IrnStatus: "Completed",
+      VendorInvoiceId: "VIJ/5/2026-27",
+      IrnCreatedAt: "2026-10-03",
+      InvoiceAmount: 118,
+    });
+    sync();
+    const { status, obj } = await operational();
+    expect(status).toBe(200);
+    expect(obj.columns.map((c) => c.name)).toEqual([
+      "SNo",
+      "InvoiceDate",
+      "BillNo",
+      "AmountWithGst",
+      "Party",
+      "PoNumber",
+      "DocketNo",
+      "Transporter",
+      "IrnId",
+      "IrnStatus",
+      "IrnDate",
+      "Warehouse",
+      "InvoiceQty",
+      "ReceivedQty",
+      "RejectedQty",
+      "RejectionReason",
+      "IrnAmount",
+      "Status",
+      "Outstanding",
+    ]);
+    expect(Object.keys(obj.rows[0])).toEqual(obj.columns.map((c) => c.name));
+    expect(obj.rows.map((r) => [r.SNo, r.BillNo, r.Status])).toEqual([
+      [1, "VIJ/3/2026-27", "IRN Pending"],
+      [2, "VIJ/5/2026-27", "Payment Due"],
+    ]);
+    expect(obj.counts).toEqual([
+      { status: "IRN Pending", count: 1, AmountWithGst: 118, Outstanding: 118 },
+      { status: "Payment Due", count: 1, AmountWithGst: 118, Outstanding: 118 },
+    ]);
+    expect(obj.bankUpTo).toBeUndefined();
+
+    const due = await operational({ status: "Payment Due" });
+    expect(due.obj.rows.map((r) => r.BillNo)).toEqual(["VIJ/5/2026-27"]);
+    const fully = await operational({ status: "Fully paid (UTR Received)" });
+    expect(fully.obj.rows).toEqual([]);
+  });
+
+  test("the operational team reaches its report and party names only", async () => {
+    expect((await operational()).status).toBe(200);
+    expect((await call("/Report/parties", { as: 2 })).status).toBe(200);
+    for (const [path, body] of [
+      ["/Report/reconciliation", { from: "2026-04-01" }],
+      ["/Report/reconciliation/working", { bill: "VIJ/1/2026-27" }],
+      ["/Report/settings", undefined],
+    ])
+      expect((await call(path, { as: 2, body })).status).toBe(403);
+    expect((await operational(undefined, 3)).status).toBe(403);
+  });
+
   test("filters, counts by status, and keeps what is worked out", async () => {
     bill(1, 100);
     bill(2, 100);
@@ -809,7 +879,7 @@ describe("POST /Report/reconciliation", () => {
     bill(2, 100);
     const parties = (as) => (sync(), call("/Report/parties", { as }));
     expect((await parties(1)).obj).toEqual(["Flipkart", "OTHER LTD"]);
-    expect((await parties(2)).status).toBe(403);
+    expect((await parties(3)).status).toBe(403);
     const { rows, counts } = (await ask({ party: "Flipkart" })).obj;
     expect(rows.map((r) => r.BillNo)).toEqual(["VIJ/1/2026-27"]);
     expect(counts).toHaveLength(1);

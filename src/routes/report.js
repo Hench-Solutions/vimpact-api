@@ -2,10 +2,11 @@ import { gzipSync } from "node:zlib";
 
 import { Router } from "express";
 
-import { requirePage } from "../middleware/auth.js";
+import { hasPage, requireAuth, requirePage } from "../middleware/auth.js";
 import { listPurchases, purchaseItems } from "../services/purchases.js";
 import { receiptReport } from "../services/receiptReport.js";
 import {
+  operationalReport,
   outstanding,
   reconciliation,
   reconciliationParties,
@@ -47,6 +48,28 @@ router.get(
   },
 );
 
+router.post(
+  "/operational",
+  requirePage(PAGES.operational),
+  compressed,
+  async (req, res) => {
+    return sendEnvelope(res, await operationalReport(req.body ?? {}));
+  },
+);
+
+// Party names only, which both reports filter by.
+router.get(
+  "/parties",
+  requireAuth(
+    (access) =>
+      hasPage(access, PAGES.reconciliation) ||
+      hasPage(access, PAGES.operational),
+  ),
+  async (req, res) => {
+    return sendEnvelope(res, await reconciliationParties());
+  },
+);
+
 router.use(requirePage(PAGES.reconciliation));
 
 router.post("/reconciliation", compressed, async (req, res) => {
@@ -59,10 +82,6 @@ router.post("/reconciliation/working", async (req, res) => {
 
 router.get("/outstanding", async (req, res) => {
   return sendEnvelope(res, await outstanding(req.query));
-});
-
-router.get("/parties", async (req, res) => {
-  return sendEnvelope(res, await reconciliationParties());
 });
 
 router.get("/settings", async (req, res) => {

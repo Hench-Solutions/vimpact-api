@@ -6,6 +6,7 @@ import {
   paging,
   realDay,
   searchText,
+  sortOrder,
   startOfDay,
   viewerOffset,
 } from "../../utils/listFilters.js";
@@ -51,6 +52,16 @@ const LIST_FROM = `
      FROM dbo.TrnGatePass gp
      JOIN dbo.MstUser u ON u.UserId = gp.GuardId`;
 
+/** The office list's headings that sort. */
+const SORTABLE = {
+  no: "gp.GatePassNo",
+  date: "gp.CreatedAt",
+  guard: "u.Name",
+  documents:
+    "(SELECT COUNT(*) FROM dbo.TrnGatePassPhoto p WHERE p.GatePassId = gp.GatePassId AND p.IsActive = 1)",
+  invoice: "NULLIF(gp.InvoiceNo, '')",
+};
+
 /** Rows to API items, with short-lived photo links when storage is set up. */
 async function toListItems(rows = []) {
   const storage = tryGetStorage();
@@ -82,8 +93,8 @@ async function listPasses(guardId) {
 export const listByGuard = (guardId) => listPasses(guardId);
 
 /**
- * One page of saved passes, newest first.
- * filters: { page, pageSize, from, to, search, pending, tz }
+ * One page of saved passes, newest first unless a heading is chosen.
+ * filters: { page, pageSize, from, to, search, pending, tz, sort, dir }
  */
 export async function listPassPage(filters = {}) {
   const { page, pageSize } = paging(filters);
@@ -117,7 +128,7 @@ export async function listPassPage(filters = {}) {
     queryFirst(`SELECT COUNT(*) AS Cnt ${LIST_FROM} ${condition}`, params),
     query(
       `SELECT ${LIST_COLUMNS} ${LIST_FROM} ${condition}
-       ORDER BY gp.CreatedAt DESC, gp.GatePassId DESC
+       ORDER BY ${sortOrder(filters, SORTABLE, "gp.GatePassId") ?? "gp.CreatedAt DESC, gp.GatePassId DESC"}
        OFFSET @Skip ROWS FETCH NEXT @Take ROWS ONLY`,
       { ...params, Skip: (page - 1) * pageSize, Take: pageSize },
     ),

@@ -132,6 +132,11 @@ const otherPaths = {
     "Report",
     "Paid invoices with their receipts and payments, and those in no receipt",
   ),
+  "/Report/operational": post(
+    "Report",
+    "The reconciliation's overdue invoices, without payment figures (reply is gzipped)",
+    { body: { from: "2026-04-01", party: "" } },
+  ),
   "/Report/parties": get("Report", "The main parties"),
   "/Report/outstanding": get(
     "Report",
@@ -681,6 +686,15 @@ export const openApiSpec = {
             { type: "boolean" },
             "Only passes with no invoice yet",
           ),
+          query(
+            "sort",
+            {
+              type: "string",
+              enum: ["no", "date", "guard", "documents", "invoice"],
+            },
+            "Heading to order by; newest first without it",
+          ),
+          query("dir", { type: "string", enum: ["down"] }, "Largest first"),
           query(
             "tz",
             { type: "integer", minimum: -720, maximum: 840 },

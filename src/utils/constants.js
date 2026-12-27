@@ -26,6 +26,7 @@ export const PAGES = {
   dataUploads: "data.uploads",
   labels: "dispatch.labels",
   reconciliation: "reports.mis",
+  operational: "reports.operational",
   purchases: "reports.purchases",
   receipts: "reports.receipts",
 };

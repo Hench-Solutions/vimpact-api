@@ -5,6 +5,7 @@ import {
   paging,
   realDay,
   searchText,
+  sortOrder,
   startOfDay,
   viewerOffset,
 } from "../../utils/listFilters.js";
@@ -84,7 +85,17 @@ export const listTypes = () =>
     })),
   );
 
-/** One page of uploads, newest first. filters: { page, pageSize, type, search, from, to, tz } */
+/** The upload history's headings that sort. */
+const SORTABLE_DUMPS = {
+  id: "d.DumpId",
+  file: "d.FileName",
+  type: "d.TypeKey",
+  period: "d.PeriodFrom",
+  uploaded: "d.UploadedAt",
+  status: "d.Status",
+};
+
+/** One page of uploads, newest first. filters: { page, pageSize, type, search, from, to, tz, sort, dir } */
 export async function listDumps(filters = {}, canDelete = false) {
   const { page, pageSize } = paging(filters);
   const offset = viewerOffset(filters.tz);
@@ -119,7 +130,7 @@ export async function listDumps(filters = {}, canDelete = false) {
     queryFirst(`SELECT COUNT(*) AS Cnt ${DUMP_FROM} ${condition}`, params),
     query(
       `SELECT ${DUMP_COLUMNS} ${DUMP_FROM} ${condition}
-       ORDER BY d.DumpId DESC
+       ORDER BY ${sortOrder(filters, SORTABLE_DUMPS, "d.DumpId") ?? "d.DumpId DESC"}
        OFFSET @Skip ROWS FETCH NEXT @Take ROWS ONLY`,
       { ...params, Skip: (page - 1) * pageSize, Take: pageSize },
     ),
@@ -190,6 +201,8 @@ const columnsOf = (type) =>
     name,
     heading: heading.replace("Amoiunt", "Amount"),
     kind: type.filled?.[name] ?? kind,
+    // Filled in after the page is read, so the database cannot order by it.
+    ...(type.filled?.[name] && { sortable: false }),
   }));
 
 const columnOf = (type, name) => type.columns.find((c) => c.name === name);
@@ -257,6 +270,37 @@ function groupedSelect(type) {
   ].join(", ");
 }
 
+/** A rows table's headings that sort, each with its SQL. */
+function sortableRows(type, grouped) {
+  const value = ({ name, kind }, sql = name) =>
+    kind === "text" || kind === "long" ? `NULLIF(${sql}, '')` : sql;
+  // Our invoice numbers: by length first, so VIJ/9 comes before VIJ/10.
+  const invoiceNo =
+    type.table === "TrnDumpInvoiceRow" ?
+      { BillNo: ["LEN(BillNo)", "BillNo"] }
+    : {};
+  if (!grouped)
+    return {
+      ...Object.fromEntries([
+        ["DumpId", "DumpId"],
+        ["ExcelRow", "ExcelRow"],
+        ...type.columns
+          .filter((c) => !type.filled?.[c.name])
+          .map((c) => [c.name, value(c)]),
+      ]),
+      ...invoiceNo,
+    };
+  const { key, header, sums } = type.group;
+  const columns = Object.fromEntries([
+    ["DumpId", "DumpId"],
+    [key, key],
+    ["ItemCount", "COUNT(*)"],
+    ...header.map((n) => [n, value(columnOf(type, n), `MIN(${n})`)]),
+    ...sums.map((n) => [n, `SUM(${n})`]),
+  ]);
+  return { ...columns, ...invoiceNo };
+}
+
 /**
  * One page of rows, or of invoices when `grouped`. Only fixed text is added to
  * the SQL; every value is a parameter.
@@ -279,8 +323,14 @@ async function pageOfRows(
   const from = `FROM dbo.${type.table} WHERE ${where.join(" AND ")}`;
   const groupBy = grouped ? `GROUP BY DumpId, ${type.group.key}` : "";
   const date = type.periodColumn;
+  const chosen = sortOrder(
+    filters,
+    sortableRows(type, grouped),
+    grouped ? "MIN(RowId)" : "RowId",
+  );
   const order =
-    grouped ?
+    chosen ? chosen
+    : grouped ?
       latestFirst ? `MIN(${date}) DESC, MIN(RowId) DESC`
       : "MIN(RowId)"
     : latestFirst ? `${date} DESC, RowId DESC`

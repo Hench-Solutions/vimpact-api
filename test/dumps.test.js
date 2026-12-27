@@ -665,6 +665,31 @@ describe("invoice: one row per invoice, its items on request", () => {
     expect(items.items.map((r) => r.SkuCode)).toEqual(["SKU1", "SKU2"]);
   });
 
+  test("a chosen heading sorts invoices and items; unknown ones are ignored", async () => {
+    const dump = await upload("invoice", workbook(invoiceGrid()));
+    const bills = async (query) =>
+      (await get(`/${dump.dumpId}/rows?${query}`)).obj.items.map(
+        (r) => r.BillNo,
+      );
+    const first = await bills("");
+    expect(await bills("sort=BillNo&dir=down")).toEqual([...first].reverse());
+    expect(await bills("sort=Nope&dir=down")).toEqual(first);
+    for (const sort of [
+      "ItemCount",
+      "Amount",
+      "Particulars",
+      "InvoiceDate",
+      "DumpId",
+    ])
+      expect(await bills(`sort=${sort}`)).toHaveLength(2);
+    const skus = (
+      await get(`/${dump.dumpId}/rows?bill=INV%2F001&sort=SkuCode&dir=down`)
+    ).obj.items.map((r) => r.SkuCode);
+    expect(skus).toEqual(["SKU2", "SKU1"]);
+    const uploads = (await get("/list?sort=file")).obj.items;
+    expect(uploads.length).toBeGreaterThan(0);
+  });
+
   test("searching finds an invoice by any of its lines", async () => {
     const dump = await upload("invoice", workbook(invoiceGrid()));
     const found = (await get(`/${dump.dumpId}/rows?search=SKU2`)).obj;

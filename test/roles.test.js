@@ -14,7 +14,13 @@ describe("seeded access matches the old fixed menus", () => {
   for (const [id, expected, home] of [
     [
       2,
-      ["dashboard", "gatepass.review", "gatepass.entries", "dispatch.labels"],
+      [
+        "dashboard",
+        "gatepass.review",
+        "gatepass.entries",
+        "dispatch.labels",
+        "reports.operational",
+      ],
       "/dashboard",
     ],
     [3, ["dispatch.labels"], "/dispatch/labels"],
@@ -39,6 +45,7 @@ describe("seeded access matches the old fixed menus", () => {
       "reports.mis",
       "reports.purchases",
       "reports.receipts",
+      "reports.operational",
     ]);
     expect(obj.roleName).toBe("Admin");
     expect((await call("/Me", { as: 3 })).obj.roleName).toBe("Dispatch");

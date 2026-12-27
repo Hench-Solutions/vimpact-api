@@ -215,3 +215,19 @@ describe("dashboard", () => {
     expect((await dashboard()).status).toBe(401);
   });
 });
+
+test("a chosen heading sorts the passes; anything else keeps newest first", async () => {
+  const numbers = async (query) =>
+    (await list(query)).items.map((i) => i.gatePassNo);
+  const newest = await numbers("?pageSize=100");
+  const up = await numbers("?pageSize=100&sort=no");
+  expect(up).toEqual([...newest].sort());
+  expect(await numbers("?pageSize=100&sort=no&dir=down")).toEqual(
+    [...up].reverse(),
+  );
+  expect(await numbers("?pageSize=100&sort=DROP&dir=down")).toEqual(newest);
+  for (const sort of ["date", "guard", "documents", "invoice"])
+    expect(await numbers(`?pageSize=100&sort=${sort}`)).toHaveLength(
+      newest.length,
+    );
+});

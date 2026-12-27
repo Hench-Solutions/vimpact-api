@@ -475,37 +475,46 @@ export async function outstanding(filters = {}) {
  * filters: { from, to, search, status, party }; dates are invoice dates and at
  * least one of the five is required. Sales returns are left out.
  */
-export async function reconciliation(filters = {}) {
+/**
+ * The report's rows for what was asked, numbered within the dates: { report,
+ * found, status }, or null when nothing was asked. keep narrows the report
+ * before anything else sees it.
+ */
+async function pickedRows(filters, searched, keep = () => true) {
   const from = realDay(filters.from);
   const to = realDay(filters.to);
   const search = searchText(filters.search).toLowerCase();
   const status = searchText(filters.status);
   const party = searchText(filters.party);
-  if (!from && !to && !search && !status && !party)
-    return refused(
-      "Choose a date range, a party, a status or some text to search.",
-    );
+  if (!from && !to && !search && !status && !party) return null;
 
   const report = await currentReport();
-  const all = report.rows
+  const found = report.rows
     .filter(
       (row) =>
-        (!from || row.InvoiceDate >= from) && (!to || row.InvoiceDate <= to),
+        keep(row) &&
+        (!from || row.InvoiceDate >= from) &&
+        (!to || row.InvoiceDate <= to),
     )
-    .map(({ Print: _, ...row }, index) => ({ ...row, SNo: index + 1 }));
-  const found = all.filter(
-    (row) =>
-      (!party || mainParty(row.Party) === party) &&
-      (!search ||
-        [
-          row.BillNo,
-          row.Party,
-          row.IrnId,
-          row.Utrs,
-          row.PoNumber,
-          row.DocketNo,
-        ].some((value) => value?.toLowerCase().includes(search))),
-  );
+    .map(({ Print: _, ...row }, index) => ({ ...row, SNo: index + 1 }))
+    .filter(
+      (row) =>
+        (!party || mainParty(row.Party) === party) &&
+        (!search ||
+          searched.some((name) => row[name]?.toLowerCase().includes(search))),
+    );
+  return { report, found, status };
+}
+
+const NOTHING_ASKED =
+  "Choose a date range, a party, a status or some text to search.";
+
+const SEARCHED = ["BillNo", "Party", "IrnId", "Utrs", "PoNumber", "DocketNo"];
+
+export async function reconciliation(filters = {}) {
+  const picked = await pickedRows(filters, SEARCHED);
+  if (!picked) return refused(NOTHING_ASKED);
+  const { report, found, status } = picked;
   return succeeded({
     columns: COLUMNS,
     groups: GROUPS,
@@ -517,5 +526,74 @@ export async function reconciliation(filters = {}) {
     rows: found.filter(
       (row) => !status || [row.Status, lineOf(row.Status)].includes(status),
     ),
+  });
+}
+
+/** What the operational team follows up: the overdue IRNs and payments. */
+const FOLLOW_UP = ["IRN Pending", "Payment Due"];
+/** All they see of an invoice. Nothing about money received may be added. */
+const SHOWN = new Set([
+  "SNo",
+  "InvoiceDate",
+  "BillNo",
+  "AmountWithGst",
+  "Party",
+  "PoNumber",
+  "DocketNo",
+  "Transporter",
+  "IrnId",
+  "IrnStatus",
+  "IrnDate",
+  "Warehouse",
+  "InvoiceQty",
+  "ReceivedQty",
+  "RejectedQty",
+  "RejectionReason",
+  "IrnAmount",
+  "Status",
+  "Outstanding",
+]);
+const SHOWN_COLUMNS = COLUMNS.filter((c) => SHOWN.has(c.name));
+const SHOWN_GROUPS = GROUPS.filter(([, first]) => SHOWN.has(first));
+const SHOWN_SUMS = ["AmountWithGst", "Outstanding"];
+
+/**
+ * The reconciliation cut down for the operational team: the same shape, only
+ * overdue invoices, and no payment, bank or return figures.
+ */
+export async function operationalReport(filters = {}) {
+  const picked = await pickedRows(
+    filters,
+    SEARCHED.filter((name) => SHOWN.has(name)),
+    (row) => FOLLOW_UP.includes(row.Status),
+  );
+  if (!picked) return refused(NOTHING_ASKED);
+  const { report, found, status } = picked;
+  return succeeded({
+    limited: true,
+    columns: SHOWN_COLUMNS,
+    groups: SHOWN_GROUPS,
+    asOf: report.asOf,
+    // A line for each, even at zero, and never the other sums.
+    counts: FOLLOW_UP.map((line) => {
+      const list = found.filter((row) => row.Status === line);
+      return {
+        status: line,
+        count: list.length,
+        ...Object.fromEntries(
+          SHOWN_SUMS.map((name) => [
+            name,
+            list.reduce((sum, row) => sum + cents(row[name] ?? 0), 0) / 100,
+          ]),
+        ),
+      };
+    }),
+    rows: found
+      .filter((row) => !status || row.Status === status)
+      .map((row) =>
+        Object.fromEntries(
+          SHOWN_COLUMNS.map(({ name }) => [name, row[name] ?? null]),
+        ),
+      ),
   });
 }

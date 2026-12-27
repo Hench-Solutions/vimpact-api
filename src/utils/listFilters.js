@@ -46,3 +46,22 @@ export function startOfDay(day, offset, add = 0) {
   date.setUTCDate(date.getUTCDate() + add);
   return new Date(date.getTime() - offset * MINUTE_MS);
 }
+
+/**
+ * ORDER BY for the table heading the viewer chose, or null. sortable: { name:
+ * SQL, or a list of SQL to order by in turn }, fixed text only. Blanks stay
+ * last both ways; `tie` settles equals.
+ */
+export function sortOrder({ sort, dir } = {}, sortable, tie) {
+  if (!Object.hasOwn(sortable, sort)) return null;
+  const by = [sortable[sort]].flat();
+  const way = dir === "down" ? " DESC" : "";
+  return [
+    `CASE WHEN ${by.at(-1)} IS NULL THEN 1 ELSE 0 END`,
+    ...by.map((sql) => `${sql}${way}`),
+    // SQL Server refuses the same column twice.
+    !by.includes(tie) && `${tie}${way}`,
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
