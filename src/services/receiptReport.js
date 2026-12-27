@@ -27,15 +27,24 @@ const distinct = (lines, name) =>
 function recorded(lines) {
   if (!lines) return null;
   const unmatched = lines.some((line) => line.PaidInBank === null);
+  // What was paid against each line: its match, else the nearest payment.
+  const against = lines.map((line) => ({
+    paid: line.PaidInBank ?? line.Closest ?? null,
+    utr: line.UtrNo ?? line.ClosestUtr ?? null,
+  }));
+  const known = against.every((line) => line.paid !== null);
+  const paid = known ? sum(against, "paid") : null;
+  const amount = sum(lines, "Credit");
   const receipts = new Map(lines.map((l) => [l.BillNo, l.VoucherDate]));
   return {
     receipts: [...receipts].map(([no, date]) => ({ no, date })),
     account: lines[0].Account,
-    amount: sum(lines, "Credit"),
+    amount,
     narration: distinct(lines, "Narration"),
-    paid: unmatched ? null : sum(lines, "PaidInBank"),
-    utr: distinct(lines, "UtrNo"),
-    diff: unmatched ? null : sum(lines, "Diff"),
+    paid,
+    utr: distinct(against, "utr"),
+    diff:
+      known ? (Math.round(amount * 100) - Math.round(paid * 100)) / 100 : null,
     gap: unmatched ? "unmatched" : null,
   };
 }
@@ -52,8 +61,8 @@ const missed = (invoice) => ({
 });
 
 /**
- * gap is "missing" (paid, in no receipt), "unmatched" (in a receipt, no such
- * payment) or null.
+ * gap is "missing" (paid, in no receipt), "unmatched" (in a receipt, no payment
+ * of that amount) or null.
  * shortcut: every row is sent at once; page here when a reply nears 4.5 MB.
  */
 export async function receiptReport() {

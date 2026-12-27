@@ -46,7 +46,7 @@ export const GROUPS = [
 ];
 
 export const COLUMNS = [
-  ["SNo", "S. No.", "qty"],
+  ["SNo", "#", "qty"],
   ["InvoiceDate", "Invoice Date", "date"],
   ["BillNo", "Vch/Bill No", "text"],
   ["AmountWithGst", "BUSY Amount + 18% GST (calc.)", "money"],

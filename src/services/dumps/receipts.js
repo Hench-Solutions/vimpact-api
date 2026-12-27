@@ -53,13 +53,61 @@ function paymentFor(payments, book, bankRef) {
   return others.some((p) => p.UtrNumber !== best.UtrNumber) ? null : best;
 }
 
+/** A payment further off than this share of a receipt line is some other one. */
+const NEAR = 0.05;
+
+/**
+ * For the lines no one payment fits: two payments that add up to the line, else
+ * on it as Closest the nearest payment, so the gap can be shown. Only the
+ * Receipt Check uses this; the filled Excel stays with exact matches.
+ */
+function explainRest(lines, payments, found, used) {
+  const paid = (p) => cents(Number(p.PaymentAmount));
+  const rest = lines
+    .filter((row) => !found.has(row.RowId) && row.InvoiceNo)
+    .filter((row) => Number(row.Credit) > 0)
+    .map((row) => ({
+      row,
+      book: cents(Number(row.Credit)),
+      free: () =>
+        payments.filter(
+          (p) =>
+            !used.has(p) &&
+            billKey(billOf(p.InvoiceNumber)) === billKey(row.InvoiceNo),
+        ),
+    }));
+  // Sums first, so a nearest pick cannot take a part of one.
+  for (const { row, book, free } of rest) {
+    const list = free();
+    const pair = list
+      .flatMap((a, i) => list.slice(i + 1).map((b) => [a, b]))
+      .find(([a, b]) => Math.abs(paid(a) + paid(b) - book) <= ROUNDING);
+    if (!pair) continue;
+    pair.forEach((p) => used.add(p));
+    const utrs = [...new Set(pair.map((p) => p.UtrNumber).filter(Boolean))];
+    found.set(
+      row.RowId,
+      filled(book, paid(pair[0]) + paid(pair[1]), utrs.join(", ") || null),
+    );
+  }
+  for (const { row, book, free } of rest) {
+    if (found.has(row.RowId)) continue;
+    const [best] = free().sort(
+      (a, b) => Math.abs(paid(a) - book) - Math.abs(paid(b) - book),
+    );
+    if (!best || Math.abs(paid(best) - book) > book * NEAR) continue;
+    used.add(best);
+    row.Closest = paid(best) / 100;
+    row.ClosestUtr = best.UtrNumber || null;
+  }
+}
+
 /**
  * Map of RowId to the three columns, for these lines in file order.
  * A payment or a deposit is given to one line only.
  */
-function matchReceipts(rows, payments, deposits) {
+function matchReceipts(rows, payments, deposits, used = new Set()) {
   const found = new Map();
-  const used = new Set();
   const byBill = new Map();
   for (const p of payments) {
     const key = billKey(billOf(p.InvoiceNumber));
@@ -178,6 +226,8 @@ export async function currentReceipts() {
     ),
     loadPaid(),
   ]);
-  const found = matchReceipts(rows, payments, deposits);
+  const used = new Set();
+  const found = matchReceipts(rows, payments, deposits, used);
+  explainRest(rows, payments, found, used);
   return rows.map((row) => ({ ...row, ...(found.get(row.RowId) ?? BLANK) }));
 }

@@ -180,6 +180,28 @@ describe("receipts against what was paid", () => {
     });
   });
 
+  test("a receipt a little off its payment shows that payment and the gap", async () => {
+    line(902, "2026-10-16", "RECP/10", "VIJ/2/2026-27", 495);
+    expect((await items())[1]).toMatchObject({
+      amount: 495,
+      paid: 500,
+      diff: -5,
+      utr: "UTR10000002",
+      gap: "unmatched",
+    });
+  });
+
+  test("one receipt line can cover two payments", async () => {
+    pay("VIJ/2/2026-27", "2026-10-14", 90.5, "UTR10000005");
+    line(902, "2026-10-16", "RECP/10", "VIJ/2/2026-27", 590.5);
+    expect((await items())[1]).toMatchObject({
+      paid: 590.5,
+      diff: 0,
+      utr: "UTR10000002, UTR10000005",
+      gap: null,
+    });
+  });
+
   test("invoices of one day are in number order", async () => {
     invoice("VIJ/10/2026-27", "2026-10-02");
     pay("VIJ/10/2026-27", "2026-10-12", 9, "UTR10000010");
