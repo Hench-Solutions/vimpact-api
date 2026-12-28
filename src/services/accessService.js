@@ -15,7 +15,7 @@ export async function getAccess(userId) {
      FROM dbo.MstUser u
      JOIN dbo.MstRole r ON r.RoleKey = u.Role
      LEFT JOIN dbo.MstPage p
-       ON r.AppType <> @GuardApp
+       ON r.AppType <> @GuardApp AND p.IsComingSoon = 0
       AND (r.RoleKey = @SuperAdminRole OR (
             (p.IsAdminOnly = 0 OR r.RoleKey = @AdminRole) AND EXISTS (
               SELECT 1 FROM dbo.MapRolePage m

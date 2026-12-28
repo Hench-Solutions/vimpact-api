@@ -16,7 +16,6 @@ describe("seeded access matches the old fixed menus", () => {
       2,
       [
         "dashboard",
-        "gatepass.review",
         "gatepass.entries",
         "dispatch.labels",
         "reports.operational",
@@ -36,7 +35,6 @@ describe("seeded access matches the old fixed menus", () => {
     const { obj } = await call("/Me", { as: 1 });
     expect(keys(obj)).toEqual([
       "dashboard",
-      "gatepass.review",
       "gatepass.entries",
       "users.list",
       "users.roles",
@@ -126,7 +124,9 @@ describe("Super Admin and Admin", () => {
   test("Super Admin has every page without any being given", async () => {
     db.db.run("DELETE FROM MapRolePage WHERE RoleKey = 'SuperAdmin'");
     const all = db.db
-      .query("SELECT PageKey FROM MstPage ORDER BY SortOrder")
+      .query(
+        "SELECT PageKey FROM MstPage WHERE IsComingSoon = 0 ORDER BY SortOrder",
+      )
       .all();
     expect(keys((await call("/Me", { as: SUPER })).obj)).toEqual(
       all.map((p) => p.PageKey),

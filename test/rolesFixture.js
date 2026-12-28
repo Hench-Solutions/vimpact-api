@@ -10,7 +10,7 @@ export const PAGE_ROWS = `
 ('users.roles',      'User Management', 'Roles & Pages',  '/users/roles',     'Choose which pages each role sees', 50, 0, 1),
 ('dispatch.labels',  'Dispatch',        'Label Printing', '/dispatch/labels', 'Print box labels from Excel',       60, 0, 0),
 ('data.uploads',     'Data Uploads',    'Data Uploads',   '/data-uploads',    'Upload bank, GRN and payout files', 65, 0, 0),
-('reports.mis',      'Managerial Reports', 'Invoice Reconciliation',    '/reports/mis',     'Management reports',                70, 1, 0),
+('reports.mis',      'Managerial Reports', 'Invoice Reconciliation',    '/reports/mis',     'Management reports',                70, 0, 0),
 ('reports.purchases', 'Managerial Reports', 'Purchase Vouchers', '/reports/purchases', 'Every uploaded purchase voucher', 80, 0, 0),
 ('reports.receipts', 'Managerial Reports', 'Receipt Check', '/reports/receipts', 'Paid invoices checked against their receipts', 90, 0, 0),
 ('reports.operational', 'Operational Reports', 'Invoice Reconciliation', '/reports/pending', 'Overdue IRNs and payments',    95, 0, 0)

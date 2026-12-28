@@ -72,7 +72,7 @@ const canEditPages = (key, isSystem, user) =>
 async function allPages() {
   const result = await query(
     `SELECT PageKey, SectionTitle, Title, IsAdminOnly, IsComingSoon
-     FROM dbo.MstPage ORDER BY SortOrder`,
+     FROM dbo.MstPage WHERE IsComingSoon = 0 ORDER BY SortOrder`,
   );
   return (result.recordset || []).map((row) => ({
     key: row.PageKey,
