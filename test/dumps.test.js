@@ -759,6 +759,7 @@ describe("searching records across uploads", () => {
       ["return", "Sales Return", 0],
       ["purchase", "Purchase Voucher", 0],
       ["receipt", "Receipt Voucher", 0],
+      ["stock", "Stock Status", 0],
     ]);
     const invoice = res.documents[3];
     expect(invoice.grouped).toBe(true);
@@ -868,6 +869,7 @@ describe("history and requests", () => {
       ["return", "Sales Return", true],
       ["purchase", "Purchase Voucher", true],
       ["receipt", "Receipt Voucher", true],
+      ["stock", "Stock Status", true],
     ]);
     expect(types[1].headings).toEqual(GRN_HEADERS);
     // Invoice is viewed one row per invoice.

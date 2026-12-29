@@ -82,6 +82,7 @@ export const listTypes = () =>
       optional:
         type.columns?.filter((c) => c.optional).map((c) => c.heading) ?? [],
       columns: type.columns ? viewColumns(type) : [],
+      looseHeadings: !!type.looseHeadings,
     })),
   );
 
@@ -331,9 +332,11 @@ async function pageOfRows(
   const order =
     chosen ? chosen
     : grouped ?
-      latestFirst ? `MIN(${date}) DESC, MIN(RowId) DESC`
+      latestFirst && date ?
+        `MIN(${date}) DESC, MIN(RowId) DESC`
       : "MIN(RowId)"
-    : latestFirst ? `${date} DESC, RowId DESC`
+    : latestFirst && date ? `${date} DESC, RowId DESC`
+    : latestFirst ? "RowId DESC"
     : "RowId";
   const columns =
     grouped ?
@@ -405,12 +408,12 @@ function recordFilter(type, filters) {
   const params = {};
   const from = realDay(filters.from);
   const to = realDay(filters.to);
-  if (from) {
+  if (type.periodColumn && from) {
     where.push(`${type.periodColumn} >= @From`);
     params.From = from;
   }
   // The last day a date can be has no day after it, and needs no upper bound.
-  if (to && to < LAST_DAY) {
+  if (type.periodColumn && to && to < LAST_DAY) {
     where.push(`${type.periodColumn} < @Before`);
     params.Before = dayAfter(to);
   }
@@ -439,7 +442,7 @@ export async function listRecords(filters = {}) {
 }
 
 async function listAllRecords(filters) {
-  const ready = Object.keys(DUMP_TYPES).filter(readyType);
+  const ready = Object.keys(DUMP_TYPES).filter((key) => readyType(key));
   const documents = await Promise.all(
     ready.map(async (key) => {
       const type = readyType(key);

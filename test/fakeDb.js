@@ -100,6 +100,27 @@ export function reset() {
   db.run(
     "CREATE TABLE MstAppSetting (SettingKey TEXT PRIMARY KEY, SettingValue TEXT, UpdatedBy INTEGER)",
   );
+  db.run(
+    "CREATE TABLE MstStockUnit (UnitId INTEGER PRIMARY KEY AUTOINCREMENT, UnitCode TEXT UNIQUE, UnitName TEXT, AllowsDecimals INTEGER, IsActive INTEGER DEFAULT 1)",
+  );
+  db.run(
+    "CREATE TABLE MstStockGroup (GroupId INTEGER PRIMARY KEY AUTOINCREMENT, GroupName TEXT UNIQUE, ShowInStockEntry INTEGER DEFAULT 1, IsActive INTEGER DEFAULT 1)",
+  );
+  db.run(
+    "CREATE TABLE MstStockItem (ItemId INTEGER PRIMARY KEY AUTOINCREMENT, GroupId INTEGER, ItemName TEXT UNIQUE, SkuCode TEXT, UnitId INTEGER, Price REAL, PcsPerCase INTEGER, IsActive INTEGER DEFAULT 1)",
+  );
+  db.run(
+    "CREATE TABLE TrnStockCount (CountId INTEGER PRIMARY KEY AUTOINCREMENT, CountNo TEXT UNIQUE, CountDate TEXT, SubmittedBy INTEGER, SubmittedAt TEXT DEFAULT CURRENT_TIMESTAMP, ItemCount INTEGER, TotalAmount REAL, IsActive INTEGER DEFAULT 1, VoidReason TEXT, VoidedBy INTEGER, VoidedAt TEXT)",
+  );
+  db.run(
+    "CREATE TABLE TrnStockCountLine (LineId INTEGER PRIMARY KEY AUTOINCREMENT, CountId INTEGER, ItemId INTEGER, ItemName TEXT, GroupName TEXT, UnitCode TEXT, Price REAL, Quantity REAL, Amount REAL)",
+  );
+  db.run(
+    "CREATE TABLE TrnStockCountCounter (CountYear INTEGER PRIMARY KEY, LastNo INTEGER)",
+  );
+  db.run(`INSERT INTO MstStockUnit (UnitCode, UnitName, AllowsDecimals, IsActive) VALUES
+    ('KG', 'Kilogram', 1, 1), ('G', 'Gram', 1, 1), ('LTR', 'Litre', 1, 1),
+    ('ML', 'Millilitre', 1, 1), ('PCS', 'Pieces', 0, 1), ('MTRS', 'Metre', 1, 1)`);
   db.run(`INSERT INTO MstPage VALUES ${PAGE_ROWS}`);
   db.run(`INSERT INTO MstRole VALUES ${ROLE_ROWS}`);
   db.run(`INSERT INTO MapRolePage VALUES ${ROLE_PAGE_ROWS}`);
@@ -134,6 +155,58 @@ function newPass(guardId) {
   return { GatePassId: row.GatePassId, GatePassNo };
 }
 
+function fakeStockCount(params) {
+  const itemIds = Object.keys(params)
+    .filter((key) => /^Item\d+$/.test(key))
+    .map((key) => params[key]);
+  if (itemIds.length) {
+    const marks = itemIds.map(() => "?").join(", ");
+    const hit = db
+      .query(
+        `SELECT 1 AS n FROM TrnStockCountLine l
+         JOIN TrnStockCount c ON c.CountId = l.CountId
+         WHERE c.IsActive = 1 AND substr(c.CountDate, 1, 10) = ?
+           AND l.ItemId IN (${marks})`,
+      )
+      .get(params.CountDate, ...itemIds);
+    if (hit)
+      throw Object.assign(new Error("Already counted"), { number: 50011 });
+  }
+  const year = params.Year;
+  if (
+    !db
+      .query("SELECT 1 AS n FROM TrnStockCountCounter WHERE CountYear = ?")
+      .get(year)
+  )
+    db.run(
+      "INSERT INTO TrnStockCountCounter (CountYear, LastNo) VALUES (?, 0)",
+      [year],
+    );
+  db.run(
+    "UPDATE TrnStockCountCounter SET LastNo = LastNo + 1 WHERE CountYear = ?",
+    [year],
+  );
+  const last = db
+    .query("SELECT LastNo FROM TrnStockCountCounter WHERE CountYear = ?")
+    .get(year).LastNo;
+  const CountNo = `PSE/${year}/${String(last).padStart(4, "0")}`;
+  const row = db
+    .query(
+      `INSERT INTO TrnStockCount
+         (CountNo, CountDate, SubmittedBy, ItemCount, TotalAmount, IsActive)
+       VALUES (?, ?, ?, ?, ?, 1) RETURNING CountId`,
+    )
+    .get(
+      CountNo,
+      params.CountDate,
+      params.UserId,
+      params.ItemCount,
+      params.TotalAmount,
+    );
+  writes.push("INSERT stock count");
+  return { CountId: row.CountId, CountNo };
+}
+
 /** T-SQL → SQLite for the few differences these queries use. Gate pass reads are left empty. */
 function run(sql, params = {}) {
   // COMPRESS((... FOR JSON PATH)) AS Data and DECOMPRESS(@x): gzipped UTF-16 JSON.
@@ -157,6 +230,7 @@ function run(sql, params = {}) {
   }
   // The gate pass number batch is T-SQL only; stand in for it (the real one runs end to end).
   if (/MERGE/.test(sql)) return [newPass(params.GuardId)];
+  if (/vimpact:stock-count/.test(sql)) return [fakeStockCount(params)];
   const statements = sql
     .replace(/dbo\./g, "")
     // OPENJSON is SQLite's json_each, one column at a time.
@@ -206,7 +280,7 @@ function run(sql, params = {}) {
     )
     .replace(/--[^\n]*/g, "")
     .replace(/GETDATE\(\)/g, "CURRENT_TIMESTAMP")
-    .replace(/OUTPUT INSERTED\.(UserId|DumpId|Attempt)\b/i, "")
+    .replace(/OUTPUT INSERTED\.(UserId|DumpId|Attempt|CountId)\b/i, "")
     .split(";")
     .map((s) => s.trim())
     .filter(
@@ -228,6 +302,28 @@ function run(sql, params = {}) {
         throw Object.assign(new Error(guard[3]), { number: Number(guard[2]) });
       continue;
     }
+    const missing = statement.match(
+      /^IF NOT EXISTS \(([\s\S]+)\)\s+(INSERT[\s\S]+)$/i,
+    );
+    if (missing) {
+      const used = Object.fromEntries(
+        [...missing[1].matchAll(/@(\w+)/g)].map(([, n]) => [
+          n,
+          params[n] ?? null,
+        ]),
+      );
+      if (!db.query(missing[1].replace(/@(\w+)/g, "$$$1")).all(used).length) {
+        const insertUsed = Object.fromEntries(
+          [...missing[2].matchAll(/@(\w+)/g)].map(([, n]) => [
+            n,
+            params[n] ?? null,
+          ]),
+        );
+        db.query(missing[2].replace(/@(\w+)/g, "$$$1")).run(insertUsed);
+        writes.push(missing[2]);
+      }
+      continue;
+    }
     if (/^(UPDATE|INSERT|DELETE)/i.test(statement)) writes.push(statement);
     if (failure?.pattern.test(statement) && failure.after-- === 0) {
       failure = null;
@@ -242,7 +338,9 @@ function run(sql, params = {}) {
       if (used[name] === undefined) used[name] = null;
       else if (used[name] instanceof Date)
         used[name] = used[name].toISOString().replace("T", " ").slice(0, 19);
-    const returning = /OUTPUT INSERTED\.(DumpId|Attempt)\b/i.exec(sql)?.[1];
+    const returning = /OUTPUT INSERTED\.(DumpId|Attempt|CountId)\b/i.exec(
+      sql,
+    )?.[1];
     const wantsReturning = returning && /^(INSERT|UPDATE)/i.test(statement);
     const prepared = db.query(
       statement.replace(/@(\w+)/g, "$$$1") +

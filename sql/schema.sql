@@ -350,6 +350,28 @@ CREATE NONCLUSTERED INDEX IX_TrnDumpReturnRow_Key ON dbo.TrnDumpReturnRow (BillN
 
 CREATE NONCLUSTERED INDEX IX_TrnDumpReturnRow_ReplacedBy ON dbo.TrnDumpReturnRow (ReplacedBy);
 
+CREATE TABLE dbo.TrnDumpStockRow (
+  RowId bigint IDENTITY(1,1) NOT NULL,
+  DumpId int NOT NULL,
+  ExcelRow int NOT NULL,
+  ItemName nvarchar(200) NOT NULL,
+  GroupName nvarchar(100) NOT NULL,
+  UnitCode nvarchar(20) NOT NULL,
+  Price decimal(18,2) NOT NULL,
+  SkuCode nvarchar(50) NULL,
+  PcsPerCase int NULL,
+  Quantity decimal(18,3) NULL,
+  IsActive bit NOT NULL DEFAULT ((1)),
+  ReplacedBy int NULL,
+  CONSTRAINT PK_TrnDumpStockRow PRIMARY KEY NONCLUSTERED (RowId)
+);
+
+CREATE CLUSTERED INDEX IX_TrnDumpStockRow_Dump ON dbo.TrnDumpStockRow (DumpId, RowId);
+
+CREATE NONCLUSTERED INDEX IX_TrnDumpStockRow_Key ON dbo.TrnDumpStockRow (ItemName);
+
+CREATE NONCLUSTERED INDEX IX_TrnDumpStockRow_ReplacedBy ON dbo.TrnDumpStockRow (ReplacedBy);
+
 CREATE TABLE dbo.TrnNormInvoice (
   Source varchar(20) NOT NULL,
   DumpId int NOT NULL,
@@ -486,6 +508,73 @@ CREATE TABLE dbo.TrnReconReport (
   CONSTRAINT PK_TrnReconReport PRIMARY KEY CLUSTERED (ReportId)
 );
 
+CREATE TABLE dbo.MstStockUnit (
+  UnitId int IDENTITY(1,1) NOT NULL,
+  UnitCode nvarchar(20) NOT NULL,
+  UnitName nvarchar(50) NOT NULL,
+  AllowsDecimals bit NOT NULL,
+  IsActive bit NOT NULL DEFAULT ((1)),
+  CONSTRAINT PK_MstStockUnit PRIMARY KEY CLUSTERED (UnitId),
+  CONSTRAINT UQ_MstStockUnit_Code UNIQUE NONCLUSTERED (UnitCode)
+);
+
+CREATE TABLE dbo.MstStockGroup (
+  GroupId int IDENTITY(1,1) NOT NULL,
+  GroupName nvarchar(100) NOT NULL,
+  ShowInStockEntry bit NOT NULL DEFAULT ((1)),
+  IsActive bit NOT NULL DEFAULT ((1)),
+  CONSTRAINT PK_MstStockGroup PRIMARY KEY CLUSTERED (GroupId),
+  CONSTRAINT UQ_MstStockGroup_Name UNIQUE NONCLUSTERED (GroupName)
+);
+
+CREATE TABLE dbo.MstStockItem (
+  ItemId int IDENTITY(1,1) NOT NULL,
+  GroupId int NOT NULL,
+  ItemName nvarchar(200) NOT NULL,
+  SkuCode nvarchar(50) NULL,
+  UnitId int NOT NULL,
+  Price decimal(18,2) NOT NULL,
+  PcsPerCase int NULL,
+  IsActive bit NOT NULL DEFAULT ((1)),
+  CONSTRAINT PK_MstStockItem PRIMARY KEY CLUSTERED (ItemId),
+  CONSTRAINT UQ_MstStockItem_Name UNIQUE NONCLUSTERED (ItemName)
+);
+
+CREATE TABLE dbo.TrnStockCount (
+  CountId int IDENTITY(1,1) NOT NULL,
+  CountNo varchar(20) NOT NULL,
+  CountDate date NOT NULL,
+  SubmittedBy int NOT NULL,
+  SubmittedAt datetime NOT NULL DEFAULT (getdate()),
+  ItemCount int NOT NULL,
+  TotalAmount decimal(18,2) NOT NULL,
+  IsActive bit NOT NULL DEFAULT ((1)),
+  VoidReason nvarchar(300) NULL,
+  VoidedBy int NULL,
+  VoidedAt datetime NULL,
+  CONSTRAINT PK_TrnStockCount PRIMARY KEY CLUSTERED (CountId),
+  CONSTRAINT UQ_TrnStockCount_No UNIQUE NONCLUSTERED (CountNo)
+);
+
+CREATE TABLE dbo.TrnStockCountLine (
+  LineId int IDENTITY(1,1) NOT NULL,
+  CountId int NOT NULL,
+  ItemId int NOT NULL,
+  ItemName nvarchar(200) NOT NULL,
+  GroupName nvarchar(100) NOT NULL,
+  UnitCode nvarchar(20) NOT NULL,
+  Price decimal(18,2) NOT NULL,
+  Quantity decimal(18,3) NOT NULL,
+  Amount decimal(18,2) NOT NULL,
+  CONSTRAINT PK_TrnStockCountLine PRIMARY KEY CLUSTERED (LineId)
+);
+
+CREATE TABLE dbo.TrnStockCountCounter (
+  CountYear int NOT NULL,
+  LastNo int NOT NULL,
+  CONSTRAINT PK_TrnStockCountCounter PRIMARY KEY CLUSTERED (CountYear)
+);
+
 ALTER TABLE dbo.MapRolePage ADD CONSTRAINT FK_MapRolePage_Page FOREIGN KEY (PageKey) REFERENCES dbo.MstPage (PageKey);
 
 ALTER TABLE dbo.MapRolePage ADD CONSTRAINT FK_MapRolePage_Role FOREIGN KEY (RoleKey) REFERENCES dbo.MstRole (RoleKey);
@@ -522,10 +611,21 @@ ALTER TABLE dbo.TrnDumpReturnRow ADD CONSTRAINT FK_TrnDumpReturnRow_Dump FOREIGN
 
 ALTER TABLE dbo.TrnDumpReturnRow ADD CONSTRAINT FK_TrnDumpReturnRow_ReplacedBy FOREIGN KEY (ReplacedBy) REFERENCES dbo.TrnDump (DumpId);
 
+ALTER TABLE dbo.TrnDumpStockRow ADD CONSTRAINT FK_TrnDumpStockRow_Dump FOREIGN KEY (DumpId) REFERENCES dbo.TrnDump (DumpId);
+
+ALTER TABLE dbo.TrnDumpStockRow ADD CONSTRAINT FK_TrnDumpStockRow_ReplacedBy FOREIGN KEY (ReplacedBy) REFERENCES dbo.TrnDump (DumpId);
+
 ALTER TABLE dbo.TrnGatePass ADD CONSTRAINT FK__TrnGatePa__Guard__75035A77 FOREIGN KEY (GuardId) REFERENCES dbo.MstUser (UserId);
 
 ALTER TABLE dbo.TrnGatePass ADD CONSTRAINT FK_TrnGatePass_DeletedBy FOREIGN KEY (DeletedBy) REFERENCES dbo.MstUser (UserId);
 ALTER TABLE dbo.TrnGatePassPhoto ADD CONSTRAINT FK__TrnGatePa__GateP__7BB05806 FOREIGN KEY (GatePassId) REFERENCES dbo.TrnGatePass (GatePassId);
+
+ALTER TABLE dbo.MstStockItem ADD CONSTRAINT FK_MstStockItem_Group FOREIGN KEY (GroupId) REFERENCES dbo.MstStockGroup (GroupId);
+ALTER TABLE dbo.MstStockItem ADD CONSTRAINT FK_MstStockItem_Unit FOREIGN KEY (UnitId) REFERENCES dbo.MstStockUnit (UnitId);
+ALTER TABLE dbo.TrnStockCount ADD CONSTRAINT FK_TrnStockCount_SubmittedBy FOREIGN KEY (SubmittedBy) REFERENCES dbo.MstUser (UserId);
+ALTER TABLE dbo.TrnStockCount ADD CONSTRAINT FK_TrnStockCount_VoidedBy FOREIGN KEY (VoidedBy) REFERENCES dbo.MstUser (UserId);
+ALTER TABLE dbo.TrnStockCountLine ADD CONSTRAINT FK_TrnStockCountLine_Count FOREIGN KEY (CountId) REFERENCES dbo.TrnStockCount (CountId);
+ALTER TABLE dbo.TrnStockCountLine ADD CONSTRAINT FK_TrnStockCountLine_Item FOREIGN KEY (ItemId) REFERENCES dbo.MstStockItem (ItemId);
 
 -- The roles, the pages and which role opens which page.
 
@@ -542,6 +642,9 @@ INSERT INTO dbo.MstPage (PageKey, SectionTitle, [Title], [Path], [Description], 
   (N'dashboard', N'Dashboard', N'Dashboard', N'/dashboard', NULL, 10, 0, 0),
   (N'data.uploads', N'Data Uploads', N'Data Uploads', N'/data-uploads', N'Upload bank, GRN and payout files', 65, 0, 0),
   (N'dispatch.labels', N'Dispatch', N'Label Printing', N'/dispatch/labels', N'Print box labels from Excel', 60, 0, 0),
+  (N'stock.entry', N'Stock', N'Stock Entry', N'/stock/entry', N'Enter a stock count', 62, 0, 0),
+  (N'stock.view', N'Stock', N'Stock View', N'/stock/view', N'Look up submitted stock counts', 63, 0, 0),
+  (N'stock.masters', N'Stock', N'Stock Masters', N'/stock/masters', N'Groups, items and units', 64, 0, 1),
   (N'gatepass.entries', N'Gate Pass', N'All Entries', N'/gatepass/all', N'Browse and open gate passes', 30, 0, 0),
   (N'gatepass.review', N'Gate Pass', N'Review Queue', N'/gatepass/review', N'OCR review and sign-off', 20, 1, 0),
   (N'reports.mis', N'Managerial Reports', N'Invoice Reconciliation', N'/reports/mis', N'Flipkart invoices traced to receipt, payment and bank', 70, 0, 0),
@@ -555,6 +658,9 @@ INSERT INTO dbo.MapRolePage (RoleKey, PageKey) VALUES
   (N'Admin', N'dashboard'),
   (N'Admin', N'data.uploads'),
   (N'Admin', N'dispatch.labels'),
+  (N'Admin', N'stock.entry'),
+  (N'Admin', N'stock.view'),
+  (N'Admin', N'stock.masters'),
   (N'Admin', N'gatepass.entries'),
   (N'Admin', N'gatepass.review'),
   (N'Admin', N'reports.mis'),
@@ -567,6 +673,7 @@ INSERT INTO dbo.MapRolePage (RoleKey, PageKey) VALUES
   (N'DataEntryOperatorInw', N'gatepass.entries'),
   (N'Despatch', N'dispatch.labels'),
   (N'Finance', N'dashboard'),
+  (N'Finance', N'stock.view'),
   (N'Finance', N'data.uploads'),
   (N'Finance', N'reports.mis'),
   (N'Finance', N'reports.operational'),
@@ -575,6 +682,16 @@ INSERT INTO dbo.MapRolePage (RoleKey, PageKey) VALUES
   (N'OfficeStaff', N'dashboard'),
   (N'OfficeStaff', N'data.uploads'),
   (N'OfficeStaff', N'dispatch.labels'),
+  (N'OfficeStaff', N'stock.entry'),
+  (N'OfficeStaff', N'stock.view'),
   (N'OfficeStaff', N'gatepass.entries'),
   (N'OfficeStaff', N'gatepass.review'),
   (N'OfficeStaff', N'reports.operational');
+
+INSERT INTO dbo.MstStockUnit (UnitCode, UnitName, AllowsDecimals, IsActive) VALUES
+  (N'KG', N'Kilogram', 1, 1),
+  (N'G', N'Gram', 1, 1),
+  (N'LTR', N'Litre', 1, 1),
+  (N'ML', N'Millilitre', 1, 1),
+  (N'PCS', N'Pieces', 0, 1),
+  (N'MTRS', N'Metre', 1, 1);

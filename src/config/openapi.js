@@ -126,6 +126,31 @@ const otherPaths = {
     "The sums behind one invoice's status",
     { body: { bill: "INV/1" } },
   ),
+  "/Stock/masters": {
+    ...get("Stock", "Units, groups and items"),
+    ...post(
+      "Stock",
+      "AddUnit | UpdateUnit | AddGroup | UpdateGroup | AddItem | UpdateItem",
+      {
+        body: { Mode: "AddGroup", GroupName: "RAW MATERIAL" },
+      },
+    ),
+  },
+  "/Stock/entry/options": get(
+    "Stock",
+    "Items that can be counted, and counts already on a date",
+  ),
+  "/Stock/entry": post("Stock", "Submit a stock count", {
+    body: { CountDate: "2026-12-28", Lines: [{ ItemId: 1, Quantity: 10 }] },
+  }),
+  "/Stock/view/dates": get(
+    "Stock",
+    "Counting dates that have a submitted count",
+  ),
+  "/Stock/view": get("Stock", "The counted items on one date"),
+  "/Stock/view/void": post("Stock", "Void a submitted count", {
+    body: { CountId: 1, Reason: "Wrong quantity" },
+  }),
   "/Report/purchases": get("Report", "Every purchase voucher"),
   "/Report/purchases/items": get("Report", "The items of one voucher"),
   "/Report/receipts": get(
@@ -174,6 +199,7 @@ export const openApiSpec = {
     { name: "Dump", description: "Excel uploads and their rows" },
     { name: "Label", description: "Label printing" },
     { name: "Report", description: "Invoice reconciliation" },
+    { name: "Stock", description: "Stock masters, entry and view" },
   ],
   components: {
     securitySchemes: {

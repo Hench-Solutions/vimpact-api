@@ -29,6 +29,9 @@ export const PAGES = {
   operational: "reports.operational",
   purchases: "reports.purchases",
   receipts: "reports.receipts",
+  stockEntry: "stock.entry",
+  stockView: "stock.view",
+  stockMasters: "stock.masters",
 };
 
 export const MSG_SUCCESS = "Record found.";

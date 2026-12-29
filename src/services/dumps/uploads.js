@@ -13,6 +13,7 @@ import {
   TAKE_TURNS,
 } from "../reconciliation/normalise.js";
 import { prepareReport } from "../reconciliation/report.js";
+import { applyStockMasters, readStockDump } from "../stockImport.js";
 import { getStorage } from "../storage/index.js";
 import {
   DumpFileError,
@@ -235,9 +236,14 @@ async function processDump(dump, attempt) {
     if (bytes.length > MAX_FILE_BYTES) throw new DumpFileError(TOO_BIG);
     const hash = createHash("sha256").update(bytes).digest("hex");
 
-    const { rows, summary } = readDump(dump.TypeKey, bytes);
+    const { rows, summary } =
+      dump.TypeKey === "stock" ?
+        await readStockDump(bytes)
+      : readDump(dump.TypeKey, bytes);
     await clearRows(type, dump.DumpId); // left over from an earlier attempt
     await insertRows(type, dump.DumpId, rows);
+    // Masters change only after the file's rows are saved, and never as a count.
+    if (dump.TypeKey === "stock") await applyStockMasters(rows);
     const saved = await publish(type, dump, attempt, {
       hash,
       size,

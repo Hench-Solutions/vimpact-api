@@ -151,6 +151,18 @@ const toColumns = (list) =>
     optional: kind.endsWith("?"),
   }));
 
+// BUSY's Stock Status, or a simple masters sheet. Headings are found by name,
+// not by column order, and extra report columns are left unread.
+const STOCK_COLUMNS = [
+  ["Item Details", "ItemName", "text!"],
+  ["Parent Group", "GroupName", "text!"],
+  ["Unit", "UnitCode", "text!"],
+  ["Price", "Price", "money!"],
+  ["SKU CODE", "SkuCode", "text"],
+  ["Pcs/case", "PcsPerCase", "qty"],
+  ["Qty.", "Quantity", "decimal"],
+];
+
 // BUSY's "List of Receipt Vouchers". The last three are for the accountant to
 // fill; whatever a file has there is replaced by what is found when viewed.
 const RECEIPT_COLUMNS = [
@@ -300,6 +312,17 @@ export const DUMP_TYPES = {
     },
     // Columns worked out when viewed, and shown as these kinds.
     filled: { PaidInBank: "money", UtrNo: "text", Diff: "money" },
+  },
+  stock: {
+    label: "Stock Status",
+    records: ["item", "items"],
+    table: "TrnDumpStockRow",
+    columns: toColumns(STOCK_COLUMNS),
+    search: ["ItemName", "GroupName", "SkuCode", "UnitCode"],
+    // A later file with the same item name replaces that item's earlier row.
+    key: ["ItemName"],
+    // Headings sit under a letterhead and may include extra BUSY columns.
+    looseHeadings: true,
   },
 };
 
