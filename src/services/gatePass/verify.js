@@ -74,11 +74,13 @@ export async function verifyPass(gatePassId, invoice) {
 /** After a purchase upload is added or deleted: checks every pass with an invoice again. */
 export async function recheckPasses() {
   try {
-    const vouchers = await loadVouchers();
-    const { recordset } = await query(
-      `SELECT GatePassId, InvoiceNo, Amount, InvoiceVerified
-       FROM dbo.TrnGatePass WHERE IsActive = 1 AND InvoiceNo IS NOT NULL`,
-    );
+    const [vouchers, { recordset }] = await Promise.all([
+      loadVouchers(),
+      query(
+        `SELECT GatePassId, InvoiceNo, Amount, InvoiceVerified
+         FROM dbo.TrnGatePass WHERE IsActive = 1 AND InvoiceNo IS NOT NULL`,
+      ),
+    ]);
     const changed = recordset.filter(
       (p) => isVerified(vouchers, p) !== !!p.InvoiceVerified,
     );

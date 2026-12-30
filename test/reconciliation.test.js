@@ -686,6 +686,8 @@ describe("POST /Report/reconciliation", () => {
     sync();
     const { status, obj } = await call("/Report/outstanding", { as: 1 });
     expect(status).toBe(200);
+    // Asked again, the figures come from the stored report.
+    expect((await call("/Report/outstanding", { as: 1 })).obj).toEqual(obj);
     expect(obj).toEqual({
       unpaid: { count: 1, amount: 118 },
       partlyPaid: { count: 1, amount: 24 },

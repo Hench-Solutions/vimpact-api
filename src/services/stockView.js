@@ -37,17 +37,18 @@ export async function viewCount(filters = {}) {
   const to = realDay(filters.to);
   const search = searchText(filters.search);
   const group = String(filters.group ?? "").trim();
+  // Filtered on the stored date, so its index can be used.
+  const dated = ["c.IsActive = 1"];
   const where = ["1 = 1"];
   const params = {};
   if (from) {
-    where.push("s.CountDate >= @From");
+    dated.push("c.CountDate >= @From");
     params.From = from;
   }
   if (to) {
-    where.push("s.CountDate <= @To");
+    dated.push("c.CountDate <= @To");
     params.To = to;
   }
-  const inDates = where.join(" AND ");
   if (group) {
     where.push("s.GroupName = @Group");
     params.Group = group;
@@ -65,7 +66,7 @@ export async function viewCount(filters = {}) {
        FROM dbo.TrnStockCountLine l
        JOIN dbo.TrnStockCount c ON c.CountId = l.CountId
        JOIN dbo.MstUser u ON u.UserId = c.SubmittedBy
-       WHERE c.IsActive = 1) s`;
+       WHERE ${dated.join(" AND ")}) s`;
   const [lines, groups] = await Promise.all([
     query(
       `SELECT s.* FROM ${entries}
@@ -75,7 +76,7 @@ export async function viewCount(filters = {}) {
     ),
     query(
       `SELECT DISTINCT s.GroupName FROM ${entries}
-       WHERE ${inDates} ORDER BY s.GroupName`,
+       ORDER BY s.GroupName`,
       params,
     ),
   ]);

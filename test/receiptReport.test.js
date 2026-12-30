@@ -81,7 +81,12 @@ const pay = (bill, date, amount, utr) => {
   });
 };
 const report = async (as = 1) => await call("/Report/receipts", { as });
-const items = async () => (await report()).obj.items;
+const items = async () => {
+  const first = (await report()).obj.items;
+  // Asked again, the invoices come from the stored report.
+  expect((await report()).obj.items).toEqual(first);
+  return first;
+};
 
 beforeEach(() => {
   db.reset();

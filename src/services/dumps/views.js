@@ -11,7 +11,7 @@ import {
 } from "../../utils/listFilters.js";
 import { refused, succeeded } from "../../utils/response.js";
 import { getStorage } from "../storage/index.js";
-import { fillReceipts } from "./receipts.js";
+import { fillFrom, fillReceipts, loadPaid } from "./receipts.js";
 import { DUMP_TYPES, readyType } from "./types.js";
 import { dumpId, SAVE_BROKE, STALE_SECONDS } from "./uploads.js";
 
@@ -227,16 +227,20 @@ function viewColumns(type) {
 export async function getDump(value, canDelete = false) {
   const row = await findDump(value);
   if (!row) return refused(NOT_FOUND);
-  const [dump] = await addRecordCounts([toDump(row, canDelete)]);
-  if (dump.status !== "completed") return succeeded(dump);
-  const type = readyType(dump.typeKey);
-  // Its rows a later upload replaced, and older rows it replaced.
-  const counts = await queryFirst(
-    `SELECT
-       (SELECT COUNT(*) FROM dbo.${type.table} WHERE DumpId = @DumpId AND IsActive = 0) AS ReplacedRows,
-       (SELECT COUNT(*) FROM dbo.${type.table} WHERE ReplacedBy = @DumpId) AS ReplacedOlder`,
-    { DumpId: dump.dumpId },
-  );
+  const found = toDump(row, canDelete);
+  if (found.status !== "completed")
+    return succeeded((await addRecordCounts([found]))[0]);
+  const type = readyType(found.typeKey);
+  const [[dump], counts] = await Promise.all([
+    addRecordCounts([found]),
+    // Its rows a later upload replaced, and older rows it replaced.
+    queryFirst(
+      `SELECT
+         (SELECT COUNT(*) FROM dbo.${type.table} WHERE DumpId = @DumpId AND IsActive = 0) AS ReplacedRows,
+         (SELECT COUNT(*) FROM dbo.${type.table} WHERE ReplacedBy = @DumpId) AS ReplacedOlder`,
+      { DumpId: found.dumpId },
+    ),
+  ]);
   return succeeded({
     ...dump,
     columns: viewColumns(type),
@@ -302,18 +306,8 @@ function sortableRows(type, grouped) {
   return { ...columns, ...invoiceNo };
 }
 
-/**
- * One page of rows, or of invoices when `grouped`. Only fixed text is added to
- * the SQL; every value is a parameter.
- */
-async function pageOfRows(
-  type,
-  where,
-  params,
-  filters,
-  { grouped, latestFirst },
-) {
-  const { page, pageSize } = paging(filters);
+/** The SQL for one page of rows, or of invoices when `grouped`. */
+function rowsSql(type, where, params, filters, { grouped, latestFirst }) {
   const search = searchText(filters.search);
   if (search) {
     where.push(
@@ -342,24 +336,39 @@ async function pageOfRows(
     grouped ?
       groupedSelect(type)
     : `RowId, DumpId, ExcelRow, ReplacedBy, ${type.columns.map((c) => selectColumn(c)).join(", ")}`;
-
-  const [count, result] = await Promise.all([
-    queryFirst(
+  return {
+    count:
       grouped ?
         `SELECT COUNT(*) AS Cnt FROM (SELECT 1 AS One ${from} ${groupBy}) g`
       : `SELECT COUNT(*) AS Cnt ${from}`,
-      params,
-    ),
-    query(
-      `SELECT ${columns} ${from} ${groupBy}
+    rows: (more = "") => `SELECT ${columns}${more} ${from} ${groupBy}
        ORDER BY ${order}
        OFFSET @Skip ROWS FETCH NEXT @Take ROWS ONLY`,
-      { ...params, Skip: (page - 1) * pageSize, Take: pageSize },
-    ),
+  };
+}
+
+const rowsColumns = (type, grouped) =>
+  grouped || type.filled ? viewColumns(type) : columnsOf(type);
+
+/**
+ * One page of rows, or of invoices when `grouped`. Only fixed text is added to
+ * the SQL; every value is a parameter.
+ */
+async function pageOfRows(type, where, params, filters, how) {
+  const { grouped } = how;
+  const { page, pageSize } = paging(filters);
+  const sql = rowsSql(type, where, params, filters, how);
+  const [count, result] = await Promise.all([
+    queryFirst(sql.count, params),
+    query(sql.rows(), {
+      ...params,
+      Skip: (page - 1) * pageSize,
+      Take: pageSize,
+    }),
   ]);
   if (type.filled) await fillReceipts(result.recordset || []);
   return succeeded({
-    columns: grouped || type.filled ? viewColumns(type) : columnsOf(type),
+    columns: rowsColumns(type, grouped),
     grouped,
     items: result.recordset || [],
     total: Number(count?.Cnt || 0),
@@ -441,24 +450,65 @@ export async function listRecords(filters = {}) {
   });
 }
 
+/** Trips to the database the search of all documents is shared over. */
+const ALL_TRIPS = 3;
+
 async function listAllRecords(filters) {
   const ready = Object.keys(DUMP_TYPES).filter((key) => readyType(key));
-  const documents = await Promise.all(
-    ready.map(async (key) => {
-      const type = readyType(key);
-      const { where, params } = recordFilter(type, filters);
-      const page = await pageOfRows(
-        type,
-        where,
+  const params = { Skip: 0, Take: ALL_PREVIEW_ROWS };
+  // Each document's first rows carry its total, so one SELECT serves both.
+  const asked = ready.map((key) => {
+    const type = readyType(key);
+    const grouped = !!type.group;
+    const { where, params: own } = recordFilter(type, filters);
+    const sql = rowsSql(
+      type,
+      where,
+      own,
+      { search: filters.search },
+      {
+        grouped,
+        latestFirst: true,
+      },
+    );
+    Object.assign(params, own);
+    return {
+      key,
+      type,
+      grouped,
+      sql: sql.rows(", COUNT(*) OVER() AS AllRows"),
+    };
+  });
+  const trips = Array.from({ length: ALL_TRIPS }, (_, i) =>
+    asked.filter((_, j) => j % ALL_TRIPS === i),
+  );
+  await Promise.all(
+    trips.map(async (trip) => {
+      const { recordsets } = await query(
+        trip.map((one) => one.sql).join(";\n"),
         params,
-        { search: filters.search, page: 1, pageSize: ALL_PREVIEW_ROWS },
-        { grouped: !!type.group, latestFirst: true },
       );
-      const { columns, grouped, items, total } = page.responseObj;
-      return { key, label: type.label, columns, grouped, items, total };
+      trip.forEach((one, i) => {
+        one.total = Number(recordsets[i][0]?.AllRows || 0);
+        one.items = recordsets[i].map(({ AllRows: _, ...row }) => row);
+      });
+      await Promise.all(
+        trip
+          .filter((one) => one.type.filled)
+          .map((one) => fillReceipts(one.items)),
+      );
     }),
   );
-  return succeeded({ documents });
+  return succeeded({
+    documents: asked.map(({ key, type, grouped, items, total }) => ({
+      key,
+      label: type.label,
+      columns: rowsColumns(type, grouped),
+      grouped,
+      items,
+      total,
+    })),
+  });
 }
 
 /** Every row of a receipt voucher upload, filled, for the Excel download. */
@@ -466,12 +516,16 @@ export async function filledRows(value) {
   const dump = await findDump(value);
   const type = dump && readyType(dump.TypeKey);
   if (!type?.filled || dump.Status !== "completed") return refused(NOT_FOUND);
-  const { recordset } = await query(
-    `SELECT RowId, DumpId, ExcelRow, ${type.columns.map((c) => selectColumn(c)).join(", ")}
-     FROM dbo.${type.table} WHERE DumpId = @DumpId ORDER BY RowId`,
-    { DumpId: dump.DumpId },
-  );
-  await fillReceipts(recordset);
+  const [{ recordset }, paid] = await Promise.all([
+    query(
+      `SELECT RowId, DumpId, ExcelRow, ${type.columns.map((c) => selectColumn(c)).join(", ")}
+       FROM dbo.${type.table} WHERE DumpId = @DumpId ORDER BY RowId`,
+      { DumpId: dump.DumpId },
+    ),
+    loadPaid(),
+  ]);
+  // These are every line of the upload, so they need not be read again.
+  fillFrom(recordset, recordset, [dump.DumpId], paid);
   // The file keeps the template's own headings, so it can be uploaded again.
   const columns = columnsOf(type).map((column, i) => ({
     ...column,

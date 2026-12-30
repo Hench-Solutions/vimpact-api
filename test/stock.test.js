@@ -2,6 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 
+import { readStockDump } from "../src/services/stockImport.js";
 import { countDate, readQuantity } from "../src/services/stockQty.js";
 import { workbook } from "./dumpFixtures.js";
 import * as db from "./fakeDb.js";
@@ -340,6 +341,41 @@ describe("stock upload", () => {
       unitCode: "PCS",
       isActive: true,
     });
+  });
+
+  test("a later file updates every known item of a long list", async () => {
+    const sheet = (unit, sku) =>
+      workbook([
+        ["Item name", "Parent group", "Unit", "SKU Code"],
+        ...Array.from({ length: 450 }, (_, i) => [
+          `Item ${i}`,
+          "RAW MATERIAL",
+          unit,
+          sku && i % 2 ? `${sku}${i}` : null,
+        ]),
+      ]);
+    expect((await uploadStock(sheet("KG", "A"))).obj.status).toBe("completed");
+    expect((await uploadStock(sheet("PCS", "B"))).obj.status).toBe("completed");
+    const items = (await call("/Stock/masters", { as: 1 })).obj.items;
+    expect(items).toHaveLength(450);
+    for (const item of items) {
+      const i = Number(item.itemName.slice(5));
+      expect([item.unitCode, item.skuCode]).toEqual([
+        "PCS",
+        i % 2 ? `B${i}` : null,
+      ]);
+    }
+  });
+
+  test("a file over the size or row limits is refused", async () => {
+    // The Total line is not an item row.
+    expect((await readStockDump(file(), { maxRows: 2 })).rows).toHaveLength(2);
+    await expect(readStockDump(file(), { maxRows: 1 })).rejects.toThrow(
+      /has 2 rows.*at most 1/,
+    );
+    const big = Buffer.alloc(10 * 1024 * 1024 + 1);
+    big.set([0xd0, 0xcf, 0x11, 0xe0]);
+    await expect(readStockDump(big)).rejects.toThrow(/at most 10 MB/);
   });
 
   test("a role with Data Uploads but not Masters can upload Stock Status", async () => {

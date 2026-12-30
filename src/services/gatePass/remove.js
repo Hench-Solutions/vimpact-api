@@ -18,22 +18,27 @@ export async function deleteGatePass(gatePassId, guardId) {
     { GatePassId: gatePassId },
   );
   const storage = getStorage(); // before changing anything, so a setup problem stops here
+  // Both or neither: a live pass is never left without its photos.
   const rows = await execute(
-    `UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE GatePassId = @GatePassId;
-     UPDATE dbo.TrnGatePass SET IsActive = 0 WHERE GatePassId = @GatePassId;`,
+    `SET XACT_ABORT ON; BEGIN TRANSACTION;
+     UPDATE dbo.TrnGatePassPhoto SET IsActive = 0 WHERE GatePassId = @GatePassId;
+     UPDATE dbo.TrnGatePass SET IsActive = 0 WHERE GatePassId = @GatePassId;
+     COMMIT TRANSACTION;`,
     { GatePassId: gatePassId },
   );
 
   // Files last: if the update had failed, the pass would still need them.
-  for (const row of photos.recordset || []) {
-    if (row.FilePath) {
-      try {
-        await storage.deleteByRelativePath(row.FilePath);
-      } catch (err) {
-        console.warn("[storage] delete failed:", row.FilePath, err?.message);
-      }
-    }
-  }
+  await Promise.all(
+    (photos.recordset || [])
+      .filter((row) => row.FilePath)
+      .map(async (row) => {
+        try {
+          await storage.deleteByRelativePath(row.FilePath);
+        } catch (err) {
+          console.warn("[storage] delete failed:", row.FilePath, err?.message);
+        }
+      }),
+  );
 
   return rows > 0 ?
       succeeded(null, MSG_DELETED)

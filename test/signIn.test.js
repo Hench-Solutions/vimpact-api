@@ -99,3 +99,13 @@ test("the reconciliation reply is compressed", async () => {
   expect(res.headers.get("content-encoding")).toBe("gzip");
   expect((await res.json()).errorObj).toBeDefined();
 });
+
+test("replies that hold a whole file or period are compressed", async () => {
+  for (const path of ["/Label/invoices?from=2026-04-01", "/Dump/1/filled"]) {
+    const res = await fetch(`${db.base}${path}`, {
+      headers: { authorization: `Bearer ${db.tokenFor(9)}` },
+    });
+    expect(res.headers.get("content-encoding")).toBe("gzip");
+    expect((await res.json()).errorObj).toBeDefined();
+  }
+});

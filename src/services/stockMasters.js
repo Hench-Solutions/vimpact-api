@@ -35,24 +35,26 @@ const itemOut = (row) => ({
 
 /** Every unit, group and item, inactive ones too. */
 export async function listMasters() {
-  const units = await query(
-    `SELECT u.UnitId, u.UnitCode, u.UnitName, u.AllowsDecimals, u.IsActive,
+  const [units, groups, items] = await Promise.all([
+    query(
+      `SELECT u.UnitId, u.UnitCode, u.UnitName, u.AllowsDecimals, u.IsActive,
        (SELECT COUNT(*) FROM dbo.MstStockItem i WHERE i.UnitId = u.UnitId) AS ItemCount
      FROM dbo.MstStockUnit u ORDER BY u.UnitCode`,
-  );
-  const groups = await query(
-    `SELECT g.GroupId, g.GroupName, g.ShowInStockEntry, g.IsActive,
+    ),
+    query(
+      `SELECT g.GroupId, g.GroupName, g.ShowInStockEntry, g.IsActive,
        (SELECT COUNT(*) FROM dbo.MstStockItem i WHERE i.GroupId = g.GroupId) AS ItemCount
      FROM dbo.MstStockGroup g ORDER BY g.GroupName`,
-  );
-  const items = await query(
-    `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
+    ),
+    query(
+      `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
        u.UnitCode, i.IsActive
      FROM dbo.MstStockItem i
      JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
      JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
      ORDER BY g.GroupName, i.ItemName`,
-  );
+    ),
+  ]);
   return succeeded({
     units: units.recordset.map(unitOut),
     groups: groups.recordset.map(groupOut),
@@ -205,8 +207,10 @@ async function readItemFields(body, current) {
     return { error: "SKU code is longer than 50 characters." };
   const groupId = Number(body.GroupId ?? current?.GroupId);
   const unitId = Number(body.UnitId ?? current?.UnitId);
-  const group = await groupById(groupId);
-  const unit = await unitById(unitId);
+  const [group, unit] = await Promise.all([
+    groupById(groupId),
+    unitById(unitId),
+  ]);
   if (!group) return { error: "Choose a parent group." };
   if (!unit) return { error: "Choose a unit." };
   const changingGroup = !current || groupId !== current.GroupId;

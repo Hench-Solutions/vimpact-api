@@ -41,13 +41,15 @@ export async function getRole(key) {
 
 /** Roles, without Super Admin unless a Super Admin is asking. */
 export async function listRoles(user) {
-  const roles = await query(
-    `SELECT r.RoleKey, r.DisplayName, r.AppType, r.IsSystem,
+  const [roles, map] = await Promise.all([
+    query(
+      `SELECT r.RoleKey, r.DisplayName, r.AppType, r.IsSystem,
        (SELECT COUNT(*) FROM dbo.MstUser u WHERE u.Role = r.RoleKey) AS UserCount
      FROM dbo.MstRole r
      ORDER BY r.IsSystem DESC, r.DisplayName`,
-  );
-  const map = await query("SELECT RoleKey, PageKey FROM dbo.MapRolePage");
+    ),
+    query("SELECT RoleKey, PageKey FROM dbo.MapRolePage"),
+  ]);
   return succeeded(
     (roles.recordset || [])
       .filter((row) => isSuperAdmin(user) || row.RoleKey !== SUPER_ADMIN_ROLE)

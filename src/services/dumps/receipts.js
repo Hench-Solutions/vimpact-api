@@ -1,7 +1,9 @@
 // BUSY's receipt vouchers ask what the bank really got: each invoice line is
 // matched to the Flipkart payment report, each bank line to the statement.
 // Worked out when viewed, so a newer file fills more lines; nothing is saved.
-import { query } from "../../db/index.js";
+import { gunzipSync } from "node:zlib";
+
+import { query, queryFirst } from "../../db/index.js";
 import { billKey, billOf, last8 } from "../reconciliation/build.js";
 import { cents } from "./cells.js";
 
@@ -174,20 +176,29 @@ const CURRENT = `IsActive = 1 AND DumpId IN (SELECT DumpId FROM dbo.TrnDump WHER
 const recordset = async (text, params) =>
   (await query(text, params)).recordset || [];
 
+/** Thousands of rows cross the network compressed; SQL Server's text is UTF-16. */
+async function packed(text, params) {
+  const row = await queryFirst(
+    `SELECT COMPRESS((${text} FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Data`,
+    params,
+  );
+  return row?.Data ? JSON.parse(gunzipSync(row.Data).toString("utf16le")) : [];
+}
+
 const COLUMNS = `RowId, DumpId, BillNo, CONVERT(varchar(10), VoucherDate, 23) AS VoucherDate,
          InvoiceNo, Account, Debit, Credit, Narration`;
 const BLANK = { PaidInBank: null, UtrNo: null, Diff: null };
 
-/** The payments and the bank deposits the lines are matched to. */
-const loadPaid = () =>
+/** The payments and the bank deposits the lines are matched to, in a fixed order. */
+export const loadPaid = () =>
   Promise.all([
-    recordset(
+    packed(
       `SELECT InvoiceNumber, PaymentAmount, UtrNumber FROM dbo.TrnDumpPayoutRow
-       WHERE ${CURRENT} AND InvoiceType <> 'CREDIT' AND PaymentAmount > 0`,
+       WHERE ${CURRENT} AND InvoiceType <> 'CREDIT' AND PaymentAmount > 0 ORDER BY DumpId, RowId`,
     ),
     recordset(
       `SELECT CONVERT(varchar(10), TxnDate, 23) AS TxnDate, RefNo, Deposit
-       FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0`,
+       FROM dbo.TrnDumpBankRow WHERE ${CURRENT} AND Deposit > 0 ORDER BY DumpId, RowId`,
     ),
   ]);
 
@@ -197,7 +208,7 @@ export async function fillReceipts(items) {
   if (!ids.length) return;
   const [rows, [payments, deposits]] = await Promise.all([
     // Every line of their uploads: who takes a payment depends on those before.
-    recordset(
+    packed(
       `SELECT ${COLUMNS} FROM dbo.TrnDumpReceiptRow
        WHERE DumpId IN (${ids.map((_, i) => `@Id${i}`).join(", ")})
        ORDER BY RowId`,
@@ -205,6 +216,11 @@ export async function fillReceipts(items) {
     ),
     loadPaid(),
   ]);
+  fillFrom(items, rows, ids, [payments, deposits]);
+}
+
+/** The same, from every line of the uploads `ids` in file order. */
+export function fillFrom(items, rows, ids, [payments, deposits]) {
   const found = new Map(
     ids.flatMap((id) => [
       ...matchReceipts(
@@ -214,13 +230,16 @@ export async function fillReceipts(items) {
       ),
     ]),
   );
-  for (const item of items) Object.assign(item, found.get(item.RowId) ?? BLANK);
+  // The driver gives a bigint as text and JSON as a number.
+  const byId = new Map([...found].map(([id, cells]) => [String(id), cells]));
+  for (const item of items)
+    Object.assign(item, byId.get(String(item.RowId)) ?? BLANK);
 }
 
 /** Every live receipt line, oldest first, filled as if all were one upload. */
 export async function currentReceipts() {
   const [rows, [payments, deposits]] = await Promise.all([
-    recordset(
+    packed(
       `SELECT ${COLUMNS} FROM dbo.TrnDumpReceiptRow
        WHERE ${CURRENT} ORDER BY VoucherDate, RowId`,
     ),

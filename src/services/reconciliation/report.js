@@ -74,20 +74,41 @@ const SAVED_NAMES = SAVED.map((c) => c.name).join(", ");
 const SAVED_SHAPE = SAVED.map((c) => `${c.name} ${SQL_TYPES[c.kind]}`).join(
   ", ",
 );
-const SAVED_SELECT = SAVED.map((c) =>
-  c.kind === "date" ?
-    `CONVERT(varchar(10), ${c.name}, 23) AS ${c.name}`
-  : c.name,
-).join(", ");
+const savedSelect = (columns) =>
+  columns
+    .map((c) =>
+      c.kind === "date" ?
+        `CONVERT(varchar(10), ${c.name}, 23) AS ${c.name}`
+      : c.name,
+    )
+    .join(", ");
 /**
  * Rows cross the network compressed, both ways: column by column this many
  * take seconds from a distant database.
  */
 const SAVE_ROWS = `INSERT INTO dbo.TrnReconInvoice (${SAVED_NAMES})
        SELECT ${SAVED_NAMES} FROM OPENJSON(CAST(DECOMPRESS(@Rows) AS nvarchar(max))) WITH (${SAVED_SHAPE})`;
-const STORED = `SELECT FilesKey, DayKey, Report,
-  COMPRESS((SELECT ${SAVED_SELECT} FROM dbo.TrnReconInvoice ORDER BY InvoiceDate, BillNo FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Data
+const storedSql = (columns) => `SELECT FilesKey, DayKey, Report,
+  COMPRESS((SELECT ${savedSelect(columns)} FROM dbo.TrnReconInvoice ORDER BY InvoiceDate, BillNo FOR JSON PATH, INCLUDE_NULL_VALUES)) AS Data
   FROM dbo.TrnReconReport WHERE ReportId = 1`;
+const STORED = storedSql(SAVED);
+/** For a page that shows a few columns: packing them all costs the database most. */
+const storedOnly = (names) =>
+  storedSql(SAVED.filter((c) => names.includes(c.name)));
+const STORED_FOR_OUTSTANDING = storedOnly([
+  "InvoiceDate",
+  "Status",
+  "Paid",
+  "ToReceive",
+]);
+const STORED_FOR_RECEIPTS = storedOnly([
+  "InvoiceDate",
+  "BillNo",
+  "Party",
+  "Settled",
+  "Utrs",
+  "Status",
+]);
 /** SQL Server's nvarchar is UTF-16. */
 const pack = (list) => gzipSync(Buffer.from(JSON.stringify(list), "utf16le"));
 const unpack = (data) =>
@@ -210,10 +231,10 @@ async function filesKey() {
  * TrnReconInvoice were worked out from. Without the tables, or with rows
  * missing, every run works everything out.
  */
-async function storedReport() {
+async function storedReport(sql = STORED) {
   try {
     // One statement: what the rows came from, and the rows.
-    const stored = await queryFirst(STORED);
+    const stored = await queryFirst(sql);
     if (!stored) return null;
     const about = JSON.parse(gunzipSync(Buffer.from(stored.Report, "base64")));
     if (about.code !== CODE_VERSION) return null;
@@ -303,16 +324,20 @@ async function nextDay(kept, { day, days, today }) {
  * settled invoice (a late return, a correction), so all files are read, and
  * fully paid rows stay as stored while their own data is the same. A new
  * version of the code works out all of them.
+ * `sql` may read only some columns; rows to work from are read whole.
  */
-async function currentReport() {
+async function currentReport(sql = STORED) {
   const today = todayInIndia();
   // The key is read before the rows: a file landing meanwhile makes it old.
-  const [files, days, kept] = await Promise.all([
+  const [files, days, found] = await Promise.all([
     filesKey(),
     waitDays(),
-    storedReport(),
+    storedReport(sql),
   ]);
   const day = [today, days.irnDays, days.paymentDays].join("|");
+  let kept = found;
+  if (kept && sql !== STORED && (kept.files !== files || kept.day !== day))
+    kept = await storedReport();
   if (kept?.files === files) {
     if (kept.day === day) return kept;
     const next = await nextDay(kept, { day, days, today });
@@ -341,8 +366,9 @@ async function currentReport() {
   return report;
 }
 
-/** Every invoice's reconciled row, for the receipt report. */
-export const reconciledInvoices = async () => (await currentReport()).rows;
+/** What the receipt report shows of every invoice's reconciled row. */
+export const reconciledInvoices = async () =>
+  (await currentReport(STORED_FOR_RECEIPTS)).rows;
 
 /** After a file is saved: has the report ready before anyone opens it. */
 export async function prepareReport() {
@@ -369,10 +395,11 @@ export async function reconciliationWorking(bill) {
     Bill: billNo,
   });
   if (!invoice) return refused("That invoice is not in the uploaded files.");
+  const [documents, days] = await Promise.all([loadDocuments(), waitDays()]);
   const [row] = reconcile({
     invoices: [invoice],
-    ...(await loadDocuments()),
-    days: await waitDays(),
+    ...documents,
+    days,
     working: true,
   });
   return succeeded({
@@ -403,7 +430,7 @@ export async function outstanding(filters = {}) {
   const from = realDay(filters.from);
   const to = realDay(filters.to);
   const [report, dates] = await Promise.all([
-    currentReport(),
+    currentReport(STORED_FOR_OUTSTANDING),
     queryFirst(
       `SELECT
          (SELECT CONVERT(varchar(10), MAX(InvoiceDate), 23) FROM dbo.TrnNormInvoice) AS Invoice,

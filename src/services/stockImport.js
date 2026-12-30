@@ -2,9 +2,10 @@
 // items, groups and units it lists. It does not save a stock entry.
 import * as XLSX from "xlsx";
 
-import { bulkInsert, execute, query, queryFirst } from "../db/index.js";
+import { execute, query } from "../db/index.js";
 import { realDay } from "../utils/listFilters.js";
 import { DumpFileError } from "./dumps/errors.js";
+import { checkWorkbookSize, MAX_ROWS, tooManyRows } from "./dumps/readDump.js";
 import { bit, canonicalUnit } from "./stockQty.js";
 
 const MAX_DETAILS = 10;
@@ -55,10 +56,13 @@ function asOnDate(grid) {
 }
 
 async function loadMasters() {
-  const units = (await query(`SELECT * FROM dbo.MstStockUnit`)).recordset;
-  const groups = (await query(`SELECT * FROM dbo.MstStockGroup`)).recordset;
-  const items = (await query(`SELECT ItemId, ItemName FROM dbo.MstStockItem`))
-    .recordset;
+  const [units, groups, items] = (
+    await Promise.all([
+      query(`SELECT * FROM dbo.MstStockUnit`),
+      query(`SELECT * FROM dbo.MstStockGroup`),
+      query(`SELECT ItemId, ItemName FROM dbo.MstStockItem`),
+    ])
+  ).map((result) => result.recordset);
   return {
     units: new Map(units.map((u) => [u.UnitCode, u])),
     // Names match the unique keys: trim, collapse spaces, ignore case.
@@ -76,7 +80,8 @@ function failFile(message, details = []) {
  * cannot update masters. Unknown units refuse the file whole. Other columns
  * are ignored.
  */
-export async function readStockDump(bytes) {
+export async function readStockDump(bytes, { maxRows = MAX_ROWS } = {}) {
+  checkWorkbookSize(bytes);
   let grid;
   try {
     grid = sheetGrid(bytes);
@@ -95,17 +100,26 @@ export async function readStockDump(bytes) {
   const unitAt = col(cells, ["unit"]);
   const skuAt = col(cells, ["sku code", "sku code (optional)"]);
   const qtyAt = col(cells, ["qty.", "qty"]);
-  const masters = await loadMasters();
-  const rows = [];
-  const errors = [];
-  const seen = new Set();
+  // The item rows, without blank lines and the Total line.
+  const indexes = [];
   for (let i = headings.row + 1; i < grid.length; i++) {
     const line = grid[i] || [];
-    const excelRow = i + 1;
     const itemName = String(line[nameAt] ?? "").trim();
     const groupName = String(line[groupAt] ?? "").trim();
     if (!itemName && !groupName) continue;
     if (tidy(groupName) === "total" || tidy(itemName) === "total") continue;
+    indexes.push(i);
+  }
+  if (indexes.length > maxRows) throw tooManyRows(indexes.length, maxRows);
+  const masters = await loadMasters();
+  const rows = [];
+  const errors = [];
+  const seen = new Set();
+  for (const i of indexes) {
+    const line = grid[i];
+    const excelRow = i + 1;
+    const itemName = String(line[nameAt] ?? "").trim();
+    const groupName = String(line[groupAt] ?? "").trim();
     if (!itemName) {
       errors.push(`Row ${excelRow}: Item name is missing.`);
       continue;
@@ -172,72 +186,74 @@ export async function readStockDump(bytes) {
   };
 }
 
-/** Adds new groups and items, and updates items already known by name. */
+const ITEM_SHAPE =
+  "ItemId int, GroupId int, GroupName nvarchar(100), ItemName nvarchar(200), SkuCode nvarchar(50), UnitId int";
+const ITEM_COLUMNS = "ItemId, GroupId, GroupName, ItemName, SkuCode, UnitId";
+const itemsIn = (param) =>
+  `(SELECT ${ITEM_COLUMNS} FROM OPENJSON(${param}) WITH (${ITEM_SHAPE})) j`;
+/** A group this file adds is found by its name. */
+const GROUP_OF =
+  "COALESCE(j.GroupId, (SELECT g.GroupId FROM dbo.MstStockGroup g WHERE g.GroupName = j.GroupName))";
+
+/**
+ * Adds new groups and items, and updates items already known by name: all of
+ * them or none, in one trip however long the file.
+ */
 export async function applyStockMasters(rows) {
   const masters = await loadMasters();
-  const newGroups = [
-    ...new Map(
-      rows
-        .filter((row) => !masters.groups.has(tidy(row.GroupName)))
-        .map((row) => [tidy(row.GroupName), row.GroupName]),
-    ).values(),
-  ];
-  for (const name of newGroups) {
-    await execute(
-      `INSERT INTO dbo.MstStockGroup (GroupName, ShowInStockEntry, IsActive)
-       VALUES (@Name, @Show, 1)`,
-      { Name: name, Show: HIDDEN_GROUPS.has(tidy(name)) ? 0 : 1 },
-    );
-    const group = await queryFirst(
-      `SELECT * FROM dbo.MstStockGroup WHERE GroupName = @Name`,
-      { Name: name },
-    );
-    masters.groups.set(tidy(name), group);
-  }
+  const newGroups = new Map(
+    rows
+      .filter((row) => !masters.groups.has(tidy(row.GroupName)))
+      .map((row) => [tidy(row.GroupName), row.GroupName]),
+  );
   const adds = [];
   const updates = [];
   for (const row of rows) {
-    const group = masters.groups.get(tidy(row.GroupName));
+    const key = tidy(row.GroupName);
     const unit = masters.units.get(row.UnitCode);
     const known = masters.items.get(tidy(row.ItemName));
-    if (!known) {
-      adds.push([group.GroupId, row.ItemName, row.SkuCode, unit.UnitId]);
-    } else {
-      // The later file wins: matching masters take its values and stay active.
-      updates.push({
-        Id: known.ItemId,
-        GroupId: group.GroupId,
-        Sku: row.SkuCode,
-        KeepSku: row.keepSku ? 1 : 0,
-        UnitId: unit.UnitId,
-      });
-    }
+    const item = {
+      ItemId: known?.ItemId ?? null,
+      GroupId: masters.groups.get(key)?.GroupId ?? null,
+      GroupName: newGroups.get(key) ?? null,
+      ItemName: row.ItemName,
+      SkuCode: row.SkuCode,
+      UnitId: unit.UnitId,
+    };
+    (known ? updates : adds).push(item);
   }
-  // A full Stock Status file is hundreds of existing items; one trip each is too slow.
-  const UPDATE_BATCH = 25;
-  for (let i = 0; i < updates.length; i += UPDATE_BATCH) {
-    await Promise.all(
-      updates.slice(i, i + UPDATE_BATCH).map((row) =>
-        execute(
-          `UPDATE dbo.MstStockItem
-           SET GroupId = @GroupId, UnitId = @UnitId,
-               SkuCode = CASE WHEN @KeepSku = 1 THEN SkuCode ELSE @Sku END,
-               IsActive = 1
-           WHERE ItemId = @Id`,
-          row,
-        ),
-      ),
+  const statements = [];
+  const params = {};
+  if (newGroups.size) {
+    params.Groups = JSON.stringify(
+      [...newGroups.values()].map((name) => ({
+        GroupName: name,
+        ShowInStockEntry: HIDDEN_GROUPS.has(tidy(name)) ? 0 : 1,
+      })),
     );
+    statements.push(`INSERT INTO dbo.MstStockGroup (GroupName, ShowInStockEntry, IsActive)
+       SELECT GroupName, ShowInStockEntry, 1
+       FROM (SELECT GroupName, ShowInStockEntry FROM OPENJSON(@Groups) WITH (GroupName nvarchar(100), ShowInStockEntry int)) g;`);
   }
-  if (adds.length)
-    await bulkInsert(
-      "MstStockItem",
-      [
-        { name: "GroupId", kind: "int", nullable: false },
-        { name: "ItemName", kind: "text", nullable: false },
-        { name: "SkuCode", kind: "text", nullable: true },
-        { name: "UnitId", kind: "int", nullable: false },
-      ],
-      adds,
-    );
+  if (updates.length) {
+    params.Updates = JSON.stringify(updates);
+    // The later file wins: matching masters take its values and stay active.
+    statements.push(`UPDATE dbo.MstStockItem
+       SET GroupId = ${GROUP_OF}, UnitId = j.UnitId, ${rows[0].keepSku ? "" : "SkuCode = j.SkuCode, "}IsActive = 1
+       FROM ${itemsIn("@Updates")}
+       WHERE MstStockItem.ItemId = j.ItemId;`);
+  }
+  if (adds.length) {
+    params.Adds = JSON.stringify(adds);
+    statements.push(`INSERT INTO dbo.MstStockItem (GroupId, ItemName, SkuCode, UnitId)
+       SELECT ${GROUP_OF}, j.ItemName, j.SkuCode, j.UnitId
+       FROM ${itemsIn("@Adds")};`);
+  }
+  if (!statements.length) return;
+  await execute(
+    `SET XACT_ABORT ON; BEGIN TRANSACTION;
+     ${statements.join("\n")}
+     COMMIT TRANSACTION;`,
+    params,
+  );
 }

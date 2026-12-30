@@ -162,19 +162,19 @@ export async function getGatePass(gatePassId) {
 }
 
 export async function getPhotos(gatePassId, ownerId = null) {
-  if (ownerId != null) {
-    const owner = await getOwnerGuardId(gatePassId);
-    if (Number(owner) !== Number(ownerId)) {
-      return refused(MSG_FORBIDDEN, FORBIDDEN);
-    }
+  // Read together; the photos are used only once the owner is checked.
+  const [owner, result] = await Promise.all([
+    ownerId != null ? getOwnerGuardId(gatePassId) : null,
+    query(
+      `SELECT PhotoId, FilePath AS Url FROM dbo.TrnGatePassPhoto
+       WHERE GatePassId = @GatePassId AND IsActive = 1
+       ORDER BY PhotoId`,
+      { GatePassId: gatePassId },
+    ),
+  ]);
+  if (ownerId != null && Number(owner) !== Number(ownerId)) {
+    return refused(MSG_FORBIDDEN, FORBIDDEN);
   }
-
-  const result = await query(
-    `SELECT PhotoId, FilePath AS Url FROM dbo.TrnGatePassPhoto
-     WHERE GatePassId = @GatePassId AND IsActive = 1
-     ORDER BY PhotoId`,
-    { GatePassId: gatePassId },
-  );
   const storage = tryGetStorage();
   const photos = await Promise.all(
     (result.recordset || []).map(async (r) => {

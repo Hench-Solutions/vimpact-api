@@ -79,6 +79,8 @@ CREATE TABLE dbo.TrnGatePass (
   CONSTRAINT UQ__TrnGateP__53AA1916D6143B49 UNIQUE NONCLUSTERED (GatePassNo)
 );
 
+CREATE NONCLUSTERED INDEX IX_TrnGatePass_GuardId ON dbo.TrnGatePass (GuardId);
+
 CREATE TABLE dbo.TrnGatePassPhoto (
   PhotoId int IDENTITY(1,1) NOT NULL,
   GatePassId int NOT NULL,
@@ -87,6 +89,8 @@ CREATE TABLE dbo.TrnGatePassPhoto (
   IsActive bit NOT NULL DEFAULT ((1)),
   CONSTRAINT PK__TrnGateP__21B7B5E2CE06F359 PRIMARY KEY CLUSTERED (PhotoId)
 );
+
+CREATE NONCLUSTERED INDEX IX_TrnGatePassPhoto_GatePassId ON dbo.TrnGatePassPhoto (GatePassId);
 
 CREATE TABLE dbo.TrnGatePassCounter (
   CounterDate date NOT NULL,
@@ -551,6 +555,8 @@ CREATE TABLE dbo.TrnStockCount (
   CONSTRAINT UQ_TrnStockCount_No UNIQUE NONCLUSTERED (CountNo)
 );
 
+CREATE NONCLUSTERED INDEX IX_TrnStockCount_CountDate ON dbo.TrnStockCount (CountDate);
+
 CREATE TABLE dbo.TrnStockCountLine (
   LineId int IDENTITY(1,1) NOT NULL,
   CountId int NOT NULL,
@@ -561,6 +567,8 @@ CREATE TABLE dbo.TrnStockCountLine (
   Quantity decimal(18,3) NOT NULL,
   CONSTRAINT PK_TrnStockCountLine PRIMARY KEY CLUSTERED (LineId)
 );
+
+CREATE NONCLUSTERED INDEX IX_TrnStockCountLine_CountId ON dbo.TrnStockCountLine (CountId);
 
 CREATE TABLE dbo.TrnStockCountCounter (
   CountYear int NOT NULL,

@@ -1,8 +1,7 @@
-import { gzipSync } from "node:zlib";
-
 import { Router } from "express";
 
 import { hasPage, requireAuth, requirePage } from "../middleware/auth.js";
+import { compressed } from "../middleware/compressed.js";
 import { listMissedGatePasses } from "../services/missedGatePass.js";
 import { listPurchases, purchaseItems } from "../services/purchases.js";
 import { receiptReport } from "../services/receiptReport.js";
@@ -18,18 +17,6 @@ import { PAGES } from "../utils/constants.js";
 import { ok, sendEnvelope } from "../utils/response.js";
 
 const router = Router();
-
-/** For replies that grow with the data; Vercel refuses replies over 4.5 MB. */
-function compressed(req, res, next) {
-  const plain = res.json.bind(res);
-  res.json = (body) => {
-    res.vary("Accept-Encoding");
-    if (!req.acceptsEncodings("gzip")) return plain(body);
-    res.set("Content-Encoding", "gzip").type("json");
-    return res.send(gzipSync(JSON.stringify(body)));
-  };
-  next();
-}
 
 // Their own pages, so they come before the reconciliation's check below.
 const purchasesPage = requirePage(PAGES.purchases);

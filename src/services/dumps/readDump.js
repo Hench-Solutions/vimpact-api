@@ -20,7 +20,7 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_XLS_BYTES = 10 * 1024 * 1024;
 export const XLS_TOO_BIG =
   "An .xls file can be at most 10 MB. Open it in Excel, save it as .xlsx and upload that.";
-const MAX_ROWS = 50_000;
+export const MAX_ROWS = 50_000;
 
 // 45,000 rows of a report unzip to about 63 MB; at this limit, reading even
 // millions of tiny cells stays near 550 MB.
@@ -98,6 +98,17 @@ function filledRows(sheet) {
 
 const EMPTY_ROW = Object.freeze([]);
 
+/** Refuses a workbook too large to open safely. */
+export function checkWorkbookSize(bytes) {
+  // Judged by its contents, so renaming it does not get round the limit.
+  if (!isZip(bytes) && bytes.length > MAX_XLS_BYTES)
+    throw new DumpFileError(XLS_TOO_BIG);
+  if (isZip(bytes) && unzippedSize(bytes) > MAX_UNZIPPED_BYTES)
+    throw new DumpFileError(
+      "This workbook is too large once opened. Save only the report in a new file.",
+    );
+}
+
 /**
  * The first sheet as rows of cells; grid[0] is Excel row 1. Refuses a workbook
  * with anything on another sheet, because only the first one is saved.
@@ -106,13 +117,7 @@ function firstSheet(bytes) {
   const unreadable = () =>
     new DumpFileError("This file could not be opened as an Excel workbook.");
   if (!isWorkbook(bytes)) throw unreadable();
-  // Judged by its contents, so renaming it does not get round the limit.
-  if (!isZip(bytes) && bytes.length > MAX_XLS_BYTES)
-    throw new DumpFileError(XLS_TOO_BIG);
-  if (isZip(bytes) && unzippedSize(bytes) > MAX_UNZIPPED_BYTES)
-    throw new DumpFileError(
-      "This workbook is too large once opened. Save only the report in a new file.",
-    );
+  checkWorkbookSize(bytes);
   let workbook;
   try {
     workbook = XLSX.read(bytes, {
@@ -136,7 +141,7 @@ function firstSheet(bytes) {
   return Array.from({ length }, (_, r) => rows.get(r) ?? EMPTY_ROW);
 }
 
-const tooManyRows = (found, maxRows) =>
+export const tooManyRows = (found, maxRows) =>
   new DumpFileError(
     `This file has ${found} rows; one upload can hold at most ${maxRows}. Nothing was saved. Split it by date into smaller files.`,
   );

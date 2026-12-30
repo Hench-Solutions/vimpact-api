@@ -4,25 +4,24 @@ import { refused, succeeded } from "../utils/response.js";
 import { bit, countDate, readQuantity } from "./stockQty.js";
 
 export async function entryOptions() {
-  const groups = (
-    await query(
-      `SELECT GroupId, GroupName FROM dbo.MstStockGroup
+  const [groupRows, itemRows] = await Promise.all([
+    query(`SELECT GroupId, GroupName FROM dbo.MstStockGroup
        WHERE IsActive = 1 AND ShowInStockEntry = 1
-       ORDER BY GroupName`,
-    )
-  ).recordset.map((g) => ({ groupId: g.GroupId, groupName: g.GroupName }));
-  const items = (
-    await query(
-      `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName,
+       ORDER BY GroupName`),
+    query(`SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName,
          u.UnitCode, u.AllowsDecimals
        FROM dbo.MstStockItem i
        JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
        JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
        WHERE i.IsActive = 1 AND g.IsActive = 1 AND g.ShowInStockEntry = 1
          AND u.IsActive = 1
-       ORDER BY g.GroupName, i.ItemName`,
-    )
-  ).recordset.map((i) => ({
+       ORDER BY g.GroupName, i.ItemName`),
+  ]);
+  const groups = groupRows.recordset.map((g) => ({
+    groupId: g.GroupId,
+    groupName: g.GroupName,
+  }));
+  const items = itemRows.recordset.map((i) => ({
     itemId: i.ItemId,
     itemName: i.ItemName,
     skuCode: i.SkuCode || null,

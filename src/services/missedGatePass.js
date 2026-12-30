@@ -20,9 +20,11 @@ async function uploadedInvoiceKeys() {
  * filters: { search, from, to }; dates are the voucher's own.
  */
 export async function listMissedGatePasses(filters = {}) {
-  const listed = await listPurchases(filters);
+  const [listed, uploaded] = await Promise.all([
+    listPurchases(filters),
+    uploadedInvoiceKeys(),
+  ]);
   if (listed.errorObj?.[0]?.errorCode) return listed;
-  const uploaded = await uploadedInvoiceKeys();
   return succeeded({
     items: listed.responseObj.items.filter(
       (voucher) => !uploaded.has(billKey(voucher.billNo)),

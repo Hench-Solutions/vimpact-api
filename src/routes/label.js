@@ -2,6 +2,7 @@ import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
 
 import { requirePage } from "../middleware/auth.js";
+import { compressed } from "../middleware/compressed.js";
 import {
   invoiceUploadStatus,
   isInvoiceUpload,
@@ -24,6 +25,7 @@ const reply = (handler) => async (req, res) => {
 
 router.get(
   "/invoices",
+  compressed,
   reply((req) => labelInvoices(req.query)),
 );
 

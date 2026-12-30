@@ -2,6 +2,7 @@ import { waitUntil } from "@vercel/functions";
 import { Router } from "express";
 
 import { requirePage } from "../middleware/auth.js";
+import { compressed } from "../middleware/compressed.js";
 import {
   cancelUpload,
   deleteDump,
@@ -58,6 +59,7 @@ router.get(
 );
 router.get(
   "/:id/filled",
+  compressed,
   reply((req) => filledRows(req.params.id)),
 );
 router.get(

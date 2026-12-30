@@ -205,7 +205,7 @@ function run(sql, params = {}) {
     /COMPRESS\(\((SELECT[\s\S]+?) FOR JSON PATH, INCLUDE_NULL_VALUES\)\) AS Data/;
   const inner = packed.exec(sql)?.[1];
   if (inner) {
-    const list = run(inner);
+    const list = run(inner, params);
     const Data =
       list.length ?
         gzipSync(Buffer.from(JSON.stringify(list), "utf16le"))
@@ -226,12 +226,12 @@ function run(sql, params = {}) {
     .replace(/dbo\./g, "")
     // OPENJSON is SQLite's json_each, one column at a time.
     .replace(
-      /SELECT ([\w[\], ]+) FROM OPENJSON\((@\w+)\) WITH \([^;]+\)/g,
+      /SELECT ([\w[\], ]+) FROM OPENJSON\((@\w+)\) WITH \((?:[^()]|\([^()]*\))+\)/g,
       (_, names, json) =>
         `SELECT ${names
           .replace(/[[\]]/g, "")
           .split(", ")
-          .map((name) => `json_extract(value, '$.${name}')`)
+          .map((name) => `json_extract(value, '$.${name}') AS ${name}`)
           .join(", ")} FROM json_each(${json})`,
     )
     .replace(/ WITH \(INDEX\(\w+\)\)/g, "")
@@ -279,6 +279,7 @@ function run(sql, params = {}) {
         s && !/^(SET XACT_ABORT|BEGIN TRAN|COMMIT|EXEC sp_getapplock)/i.test(s),
     );
   let rows = [];
+  const sets = [];
   let changed = 0;
   for (const statement of statements) {
     const guard = statement.match(
@@ -330,10 +331,12 @@ function run(sql, params = {}) {
       act();
     }
     if (/^\s*SELECT/i.test(statement) || wantsReturning) rows = result;
+    if (/^\s*SELECT/i.test(statement)) sets.push(result);
     if (/OUTPUT INSERTED\.UserId/i.test(sql) && /^INSERT/i.test(statement))
       rows = [db.query("SELECT last_insert_rowid() AS UserId").get()];
   }
   run.changed = changed;
+  run.sets = sets;
   return rows;
 }
 
@@ -360,7 +363,10 @@ async function fakeBulkInsert(table, columns, rows) {
 
 mock.module("../src/db/index.js", () => ({
   bulkInsert: fakeBulkInsert,
-  query: async (s, p) => (await pause(), { recordset: run(s, p) }),
+  query: async (s, p) => (
+    await pause(),
+    { recordset: run(s, p), recordsets: run.sets }
+  ),
   queryFirst: async (s, p) => (await pause(), run(s, p)[0] ?? null),
   execute: async (s, p) => (await pause(), run(s, p), run.changed),
   executeScalar: async (s, p) => (
