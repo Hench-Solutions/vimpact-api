@@ -639,12 +639,14 @@ INSERT INTO dbo.MstRole (RoleKey, DisplayName, AppType, IsSystem) VALUES
   (N'OfficeStaff', N'Coordinator', N'office', 0),
   (N'SuperAdmin', N'Super Admin', N'office', 1);
 
+-- stock.entry and stock.view are two levels of the one Stock Entries page:
+-- either opens it, and only stock.entry may add to it.
 INSERT INTO dbo.MstPage (PageKey, SectionTitle, [Title], [Path], [Description], SortOrder, IsComingSoon, IsAdminOnly) VALUES
   (N'dashboard', N'Dashboard', N'Dashboard', N'/dashboard', NULL, 10, 0, 0),
-  (N'data.uploads', N'Data Uploads', N'Data Uploads', N'/data-uploads', N'Upload bank, GRN and payout files', 65, 0, 0),
+  (N'data.uploads', N'Data Uploads', N'Data Uploads', N'/data-uploads', N'Upload bank, Flipkart, invoice, voucher and stock files', 65, 0, 0),
   (N'dispatch.labels', N'Dispatch', N'Label Printing', N'/dispatch/labels', N'Print box labels from Excel', 60, 0, 0),
-  (N'stock.entry', N'Stock', N'Stock Entry', N'/stock/entry', N'Add stock entries', 62, 0, 0),
-  (N'stock.view', N'Stock', N'Stock View', N'/stock/view', N'Look up stock entries', 63, 0, 0),
+  (N'stock.entry', N'Stock', N'Stock Entries: Add', N'/stock', N'View and add stock entries (includes viewing)', 62, 0, 0),
+  (N'stock.view', N'Stock', N'Stock Entries: View', N'/stock', N'View stock entries', 63, 0, 0),
   (N'stock.masters', N'Stock', N'Stock Masters', N'/stock/masters', N'Groups, items and units', 64, 0, 1),
   (N'gatepass.entries', N'Gate Pass', N'All Entries', N'/gatepass/all', N'Browse and open gate passes', 30, 0, 0),
   (N'gatepass.missed', N'Gate Pass', N'Missed Gate Pass', N'/gatepass/missed', N'Purchase invoices whose gate pass has not been uploaded', 35, 0, 0),

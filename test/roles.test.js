@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+
 import { beforeEach, describe, expect, test } from "bun:test";
 
+import { PAGES } from "../src/utils/constants.js";
 import * as db from "./fakeDb.js";
 import { call } from "./fakeDb.js";
 
@@ -381,5 +384,99 @@ describe("the last active Admin", () => {
   test("can be moved once another active Admin exists", async () => {
     db.db.run("UPDATE MstUser SET IsActive = 1 WHERE UserId = 6");
     expect((await move(1, "OfficeStaff")).status).toBe(200);
+  });
+});
+
+describe("what Roles & Pages saves is what is enforced", () => {
+  const stored = (key) =>
+    db.db
+      .query(
+        "SELECT PageKey FROM MapRolePage WHERE RoleKey = ? ORDER BY PageKey",
+      )
+      .all(key)
+      .map((r) => r.PageKey);
+
+  test("saving a role unchanged keeps every stored key", async () => {
+    for (const [as, RoleKey] of [
+      [1, "OfficeStaff"],
+      [9, "OfficeStaff"],
+      [9, "Admin"],
+    ]) {
+      const before = stored(RoleKey);
+      const offered = (await call("/Role/pages", { as })).obj.map((p) => p.key);
+      const role = (await roles()).find((r) => r.key === RoleKey);
+      const res = await save(
+        {
+          Mode: "Update",
+          RoleKey,
+          Name: role.name,
+          PageKeys: role.pageKeys.filter((k) => offered.includes(k)),
+        },
+        as,
+      );
+      expect(res.status).toBe(200);
+      expect(stored(RoleKey)).toEqual(before);
+    }
+  });
+
+  for (const [level, PageKeys, view, add] of [
+    ["no access", ["dashboard"], 403, 403],
+    ["view only", ["stock.view"], 200, 403],
+    ["view and add", ["stock.entry", "stock.view"], 200, 200],
+    ["stock.entry alone", ["stock.entry"], 200, 200],
+  ]) {
+    test(`Stock Entries, ${level}`, async () => {
+      expect((await update(PageKeys)).status).toBe(200);
+      expect(stored("Despatch")).toEqual([...PageKeys].sort());
+      const { obj } = await call("/Me", { as: 3 });
+      if (add === 200 || view === 200) expect(obj.homePath).toBe("/stock");
+      expect((await call("/Stock/view/dates", { as: 3 })).status).toBe(view);
+      expect((await call("/Stock/entry/options", { as: 3 })).status).toBe(add);
+    });
+  }
+});
+
+describe("pages seeded by schema.sql", () => {
+  const pages = [
+    ...readFileSync(
+      new URL("../sql/schema.sql", import.meta.url),
+      "utf8",
+    ).matchAll(
+      /\(N'([\w.]+)', N'([^']+)', N'([^']+)', N'([^']+)', (?:NULL|N'[^']*'), (\d+), (\d), (\d)\)/g,
+    ),
+  ].map(([, key, section, title, path, order, soon, adminOnly]) => ({
+    key,
+    section,
+    title,
+    path,
+    order,
+    soon: soon === "1",
+    adminOnly: adminOnly === "1",
+  }));
+  const live = pages.filter((p) => !p.soon);
+
+  test("every live page is one the API enforces, and the reverse", () => {
+    expect(live.map((p) => p.key).sort()).toEqual(Object.values(PAGES).sort());
+    expect(new Set(pages.map((p) => p.order)).size).toBe(pages.length);
+    expect(new Set(pages.map((p) => `${p.section}/${p.title}`)).size).toBe(
+      pages.length,
+    );
+  });
+
+  test("both stock keys open the one Stock Entries page", () => {
+    for (const key of [PAGES.stockEntry, PAGES.stockView]) {
+      const page = live.find((p) => p.key === key);
+      expect(page.path).toBe("/stock");
+      expect(page.title).toStartWith("Stock Entries");
+    }
+  });
+
+  test("managing users, roles and stock masters is for Admin alone", () => {
+    expect(
+      live
+        .filter((p) => p.adminOnly)
+        .map((p) => p.key)
+        .sort(),
+    ).toEqual([PAGES.stockMasters, PAGES.users, PAGES.roles]);
   });
 });
