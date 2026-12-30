@@ -242,7 +242,7 @@ async function processDump(dump, attempt) {
       : readDump(dump.TypeKey, bytes);
     await clearRows(type, dump.DumpId); // left over from an earlier attempt
     await insertRows(type, dump.DumpId, rows);
-    // Masters change only after the file's rows are saved, and never as a count.
+    // Masters change only after the file's rows are saved, and never as stock entries.
     if (dump.TypeKey === "stock") await applyStockMasters(rows);
     const saved = await publish(type, dump, attempt, {
       hash,

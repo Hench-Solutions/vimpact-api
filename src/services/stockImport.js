@@ -1,13 +1,16 @@
 // Reads a BUSY Stock Status file (or a simple masters sheet) and writes the
-// items, groups and units it lists. It does not save a stock count.
+// items, groups and units it lists. It does not save a stock entry.
 import * as XLSX from "xlsx";
 
 import { bulkInsert, execute, query, queryFirst } from "../db/index.js";
+import { realDay } from "../utils/listFilters.js";
 import { DumpFileError } from "./dumps/errors.js";
-import { bit, canonicalUnit, HIDDEN_GROUPS } from "./stockQty.js";
+import { bit, canonicalUnit } from "./stockQty.js";
 
 const MAX_DETAILS = 10;
 const HEADING_SEARCH = 40;
+const MAX_DUMP_QTY = 1e13;
+const HIDDEN_GROUPS = new Set(["fixed asset", "general"]);
 
 const tidy = (value) =>
   String(value ?? "")
@@ -46,7 +49,7 @@ function asOnDate(grid) {
   for (const row of grid.slice(0, 10)) {
     const text = (row || []).map((cell) => String(cell ?? "")).join(" ");
     const match = /as on\s*:\s*(\d{2})-(\d{2})-(\d{4})/i.exec(text);
-    if (match) return `${match[3]}-${match[2]}-${match[1]}`;
+    if (match) return realDay(`${match[3]}-${match[2]}-${match[1]}`);
   }
   return null;
 }
@@ -70,8 +73,8 @@ function failFile(message, details = []) {
 
 /**
  * Rows ready to save on a Stock Status upload, or DumpFileError if the file
- * cannot update masters. Unknown units refuse the file whole. Price and
- * pcs/case columns, if the file has them, are ignored.
+ * cannot update masters. Unknown units refuse the file whole. Other columns
+ * are ignored.
  */
 export async function readStockDump(bytes) {
   let grid;
@@ -119,13 +122,18 @@ export async function readStockDump(bytes) {
       errors.push(`Row ${excelRow}: ${itemName}: parent group is too long.`);
       continue;
     }
-    if (seen.has(itemName)) {
+    if (seen.has(tidy(itemName))) {
       errors.push(`Row ${excelRow}: ${itemName} is listed twice in the file.`);
       continue;
     }
-    seen.add(itemName);
-    const unitCode = canonicalUnit(line[unitAt]);
-    const unit = unitCode && masters.units.get(unitCode);
+    seen.add(tidy(itemName));
+    // A unit added in Stock Masters is known by its own code.
+    const unitCode =
+      canonicalUnit(line[unitAt]) ??
+      String(line[unitAt] ?? "")
+        .trim()
+        .toUpperCase();
+    const unit = masters.units.get(unitCode);
     if (!unit || !bit(unit.IsActive)) {
       errors.push(
         `Row ${excelRow}: ${itemName}: unit ${line[unitAt] ?? ""} is not a known unit.`,
@@ -138,9 +146,11 @@ export async function readStockDump(bytes) {
       continue;
     }
     let quantity = null;
-    if (qtyAt >= 0 && line[qtyAt] != null && line[qtyAt] !== "") {
-      const n = Number(line[qtyAt]);
-      quantity = Number.isFinite(n) ? n : null;
+    const qtyText = qtyAt >= 0 ? String(line[qtyAt] ?? "").trim() : "";
+    if (qtyText) {
+      const n = Number(qtyText.replace(/,/g, ""));
+      // Only shown in the upload's rows, so it is fitted to the column.
+      if (Math.abs(n) < MAX_DUMP_QTY) quantity = Math.round(n * 1000) / 1000;
     }
     rows.push({
       ExcelRow: excelRow,
@@ -149,8 +159,9 @@ export async function readStockDump(bytes) {
       UnitCode: unitCode,
       SkuCode: sku,
       Quantity: quantity,
+      // A file with no SKU column leaves the SKUs already known.
+      keepSku: skuAt < 0,
     });
-    if (errors.length >= MAX_DETAILS) break;
   }
   if (errors.length) failFile("Some values could not be read.", errors);
   if (!rows.length) failFile("The file has no item rows.");
@@ -175,7 +186,7 @@ export async function applyStockMasters(rows) {
     await execute(
       `INSERT INTO dbo.MstStockGroup (GroupName, ShowInStockEntry, IsActive)
        VALUES (@Name, @Show, 1)`,
-      { Name: name, Show: HIDDEN_GROUPS.has(name) ? 0 : 1 },
+      { Name: name, Show: HIDDEN_GROUPS.has(tidy(name)) ? 0 : 1 },
     );
     const group = await queryFirst(
       `SELECT * FROM dbo.MstStockGroup WHERE GroupName = @Name`,
@@ -191,13 +202,13 @@ export async function applyStockMasters(rows) {
     const known = masters.items.get(tidy(row.ItemName));
     if (!known) {
       adds.push([group.GroupId, row.ItemName, row.SkuCode, unit.UnitId]);
-      masters.items.set(tidy(row.ItemName), { ItemName: row.ItemName });
     } else {
       // The later file wins: matching masters take its values and stay active.
       updates.push({
         Id: known.ItemId,
         GroupId: group.GroupId,
         Sku: row.SkuCode,
+        KeepSku: row.keepSku ? 1 : 0,
         UnitId: unit.UnitId,
       });
     }
@@ -209,7 +220,8 @@ export async function applyStockMasters(rows) {
       updates.slice(i, i + UPDATE_BATCH).map((row) =>
         execute(
           `UPDATE dbo.MstStockItem
-           SET GroupId = @GroupId, SkuCode = @Sku, UnitId = @UnitId,
+           SET GroupId = @GroupId, UnitId = @UnitId,
+               SkuCode = CASE WHEN @KeepSku = 1 THEN SkuCode ELSE @Sku END,
                IsActive = 1
            WHERE ItemId = @Id`,
           row,

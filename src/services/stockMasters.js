@@ -30,7 +30,6 @@ const itemOut = (row) => ({
   groupName: row.GroupName,
   unitId: row.UnitId,
   unitCode: row.UnitCode,
-  allowsDecimals: bit(row.AllowsDecimals),
   isActive: bit(row.IsActive),
 });
 
@@ -48,7 +47,7 @@ export async function listMasters() {
   );
   const items = await query(
     `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
-       u.UnitCode, u.AllowsDecimals, i.IsActive
+       u.UnitCode, i.IsActive
      FROM dbo.MstStockItem i
      JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
      JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
@@ -74,11 +73,11 @@ async function groupById(id) {
 
 function flag(value, fallback) {
   if (value === undefined || value === null || value === "") return fallback;
-  return bit(value) || value === "true" || value === true;
+  return bit(value) || value === "true";
 }
 
 export async function saveMasters(body) {
-  const mode = body.Mode ?? body.mode;
+  const mode = body.Mode;
   if (mode === "AddUnit") return addUnit(body);
   if (mode === "UpdateUnit") return updateUnit(body);
   if (mode === "AddGroup") return addGroup(body);
@@ -92,7 +91,7 @@ export async function saveMasters(body) {
 }
 
 async function addUnit(body) {
-  const code = trim(body.UnitCode ?? body.unitCode, 20);
+  const code = trim(body.UnitCode, 20);
   if (code.error) return refused(`Unit code ${code.error}.`, VALIDATION_ERROR);
   const canonical = canonicalUnit(code.value) || code.value.toUpperCase();
   if (!/^[A-Z0-9]{1,20}$/.test(canonical))
@@ -100,9 +99,9 @@ async function addUnit(body) {
       "Unit code can use letters and numbers only.",
       VALIDATION_ERROR,
     );
-  const name = trim(body.UnitName ?? body.unitName, 50);
+  const name = trim(body.UnitName, 50);
   if (name.error) return refused(`Unit name ${name.error}.`, VALIDATION_ERROR);
-  const allows = flag(body.AllowsDecimals ?? body.allowsDecimals, false);
+  const allows = flag(body.AllowsDecimals, false);
   try {
     await execute(
       `INSERT INTO dbo.MstStockUnit (UnitCode, UnitName, AllowsDecimals, IsActive)
@@ -118,16 +117,13 @@ async function addUnit(body) {
 }
 
 async function updateUnit(body) {
-  const id = Number(body.UnitId ?? body.unitId);
+  const id = Number(body.UnitId);
   const row = await unitById(id);
   if (!row) return refused("That unit was not found.");
-  const name = trim(body.UnitName ?? body.unitName ?? row.UnitName, 50);
+  const name = trim(body.UnitName ?? row.UnitName, 50);
   if (name.error) return refused(`Unit name ${name.error}.`, VALIDATION_ERROR);
-  const allows = flag(
-    body.AllowsDecimals ?? body.allowsDecimals,
-    bit(row.AllowsDecimals),
-  );
-  const active = flag(body.IsActive ?? body.isActive, bit(row.IsActive));
+  const allows = flag(body.AllowsDecimals, bit(row.AllowsDecimals));
+  const active = flag(body.IsActive, bit(row.IsActive));
   if (!active) {
     const used = await queryFirst(
       `SELECT COUNT(*) AS Cnt FROM dbo.MstStockItem WHERE UnitId = @Id`,
@@ -151,9 +147,9 @@ async function updateUnit(body) {
 }
 
 async function addGroup(body) {
-  const name = trim(body.GroupName ?? body.groupName, 100);
+  const name = trim(body.GroupName, 100);
   if (name.error) return refused(`Group name ${name.error}.`, VALIDATION_ERROR);
-  const show = flag(body.ShowInStockEntry ?? body.showInStockEntry, true);
+  const show = flag(body.ShowInStockEntry, true);
   try {
     await execute(
       `INSERT INTO dbo.MstStockGroup (GroupName, ShowInStockEntry, IsActive)
@@ -169,16 +165,13 @@ async function addGroup(body) {
 }
 
 async function updateGroup(body) {
-  const id = Number(body.GroupId ?? body.groupId);
+  const id = Number(body.GroupId);
   const row = await groupById(id);
   if (!row) return refused("That group was not found.");
-  const name = trim(body.GroupName ?? body.groupName ?? row.GroupName, 100);
+  const name = trim(body.GroupName ?? row.GroupName, 100);
   if (name.error) return refused(`Group name ${name.error}.`, VALIDATION_ERROR);
-  const show = flag(
-    body.ShowInStockEntry ?? body.showInStockEntry,
-    bit(row.ShowInStockEntry),
-  );
-  const active = flag(body.IsActive ?? body.isActive, bit(row.IsActive));
+  const show = flag(body.ShowInStockEntry, bit(row.ShowInStockEntry));
+  const active = flag(body.IsActive, bit(row.IsActive));
   if (!active) {
     const used = await queryFirst(
       `SELECT COUNT(*) AS Cnt FROM dbo.MstStockItem WHERE GroupId = @Id`,
@@ -205,14 +198,13 @@ async function updateGroup(body) {
 }
 
 async function readItemFields(body, current) {
-  const name = trim(body.ItemName ?? body.itemName ?? current?.ItemName, 200);
+  const name = trim(body.ItemName ?? current?.ItemName, 200);
   if (name.error) return { error: `Item name ${name.error}.` };
-  const skuRaw = body.SkuCode ?? body.skuCode ?? current?.SkuCode ?? "";
-  const sku = String(skuRaw ?? "").trim();
+  const sku = String(body.SkuCode ?? current?.SkuCode ?? "").trim();
   if (sku.length > 50)
     return { error: "SKU code is longer than 50 characters." };
-  const groupId = Number(body.GroupId ?? body.groupId ?? current?.GroupId);
-  const unitId = Number(body.UnitId ?? body.unitId ?? current?.UnitId);
+  const groupId = Number(body.GroupId ?? current?.GroupId);
+  const unitId = Number(body.UnitId ?? current?.UnitId);
   const group = await groupById(groupId);
   const unit = await unitById(unitId);
   if (!group) return { error: "Choose a parent group." };
@@ -223,10 +215,7 @@ async function readItemFields(body, current) {
     return { error: "That parent group is inactive." };
   if (changingUnit && !bit(unit.IsActive))
     return { error: "That unit is inactive." };
-  const active = flag(
-    body.IsActive ?? body.isActive,
-    current ? bit(current.IsActive) : true,
-  );
+  const active = current && flag(body.IsActive, bit(current.IsActive));
   return {
     name: name.value,
     sku: sku || null,
@@ -260,7 +249,7 @@ async function addItem(body) {
 }
 
 async function updateItem(body) {
-  const id = Number(body.ItemId ?? body.itemId);
+  const id = Number(body.ItemId);
   const current = await queryFirst(
     `SELECT * FROM dbo.MstStockItem WHERE ItemId = @Id`,
     { Id: id },

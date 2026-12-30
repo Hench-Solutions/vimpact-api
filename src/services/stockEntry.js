@@ -3,8 +3,6 @@ import { VALIDATION_ERROR } from "../utils/constants.js";
 import { refused, succeeded } from "../utils/response.js";
 import { bit, countDate, readQuantity } from "./stockQty.js";
 
-const DUPLICATE_COUNT = 50011;
-
 export async function entryOptions() {
   const groups = (
     await query(
@@ -15,7 +13,7 @@ export async function entryOptions() {
   ).recordset.map((g) => ({ groupId: g.GroupId, groupName: g.GroupName }));
   const items = (
     await query(
-      `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
+      `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName,
          u.UnitCode, u.AllowsDecimals
        FROM dbo.MstStockItem i
        JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
@@ -36,11 +34,11 @@ export async function entryOptions() {
   return succeeded({ groups, items });
 }
 
-/** Saves one item's quantity on a date as its own entry, so it can be voided alone. */
+/** Saves one item's quantity as its own entry, even if that item has one on the date. */
 export async function addCount(body, user) {
-  const date = countDate(body.CountDate ?? body.countDate, body.tz ?? body.Tz);
+  const date = countDate(body.CountDate, body.tz);
   if (date.error) return refused(date.error, VALIDATION_ERROR);
-  const itemId = Number(body.ItemId ?? body.itemId);
+  const itemId = Number(body.ItemId);
   if (!itemId) return refused("Choose an item.", VALIDATION_ERROR);
   const item = await queryFirst(
     `SELECT i.ItemId, i.ItemName, i.IsActive, g.GroupName, g.IsActive AS GroupActive,
@@ -58,60 +56,45 @@ export async function addCount(body, user) {
     !bit(item.ShowInStockEntry) ||
     !bit(item.UnitActive)
   )
-    return refused(`${item.ItemName} cannot be counted on this screen.`);
-  const qty = readQuantity(
-    body.Quantity ?? body.quantity,
-    bit(item.AllowsDecimals),
-  );
+    return refused(`${item.ItemName} cannot be added on this screen.`);
+  const qty = readQuantity(body.Quantity, bit(item.AllowsDecimals));
   if (qty.error)
     return refused(`${item.ItemName}: ${qty.error}`, VALIDATION_ERROR);
 
-  try {
-    // The check, the number and the line share one transaction, so a refused
-    // entry skips no PSE number and two at once cannot both save.
-    const saved = await queryFirst(
-      `SET XACT_ABORT ON; BEGIN TRANSACTION;
-       EXEC sp_getapplock @Resource = 'vimpact:stock-count', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
-       IF EXISTS (
-         SELECT 1 FROM dbo.TrnStockCountLine l
-         JOIN dbo.TrnStockCount c ON c.CountId = l.CountId
-         WHERE c.IsActive = 1 AND CONVERT(varchar(10), c.CountDate, 23) = @CountDate
-           AND l.ItemId = @ItemId)
-         THROW ${DUPLICATE_COUNT}, 'Already counted', 1;
-       IF NOT EXISTS (SELECT 1 FROM dbo.TrnStockCountCounter WHERE CountYear = @Year)
-         INSERT INTO dbo.TrnStockCountCounter (CountYear, LastNo) VALUES (@Year, 0);
-       UPDATE dbo.TrnStockCountCounter SET LastNo = LastNo + 1 WHERE CountYear = @Year;
-       INSERT INTO dbo.TrnStockCount
-         (CountNo, CountDate, SubmittedBy, ItemCount, IsActive)
-       OUTPUT INSERTED.CountId, INSERTED.CountNo
-       SELECT
-         CONCAT('PSE/', @Year, '/', CASE WHEN c.LastNo < 10000
-           THEN RIGHT(CONCAT('0000', c.LastNo), 4) ELSE CAST(c.LastNo AS varchar(11)) END),
-         @CountDate, @UserId, 1, 1
-       FROM dbo.TrnStockCountCounter c
-       WHERE c.CountYear = @Year;
-       INSERT INTO dbo.TrnStockCountLine
-         (CountId, ItemId, ItemName, GroupName, UnitCode, Quantity)
-       VALUES (SCOPE_IDENTITY(), @ItemId, @Name, @Group, @Unit, @Qty);
-       COMMIT TRANSACTION;`,
-      {
-        CountDate: date.value,
-        Year: Number(date.value.slice(0, 4)),
-        UserId: user.userId,
-        ItemId: itemId,
-        Name: item.ItemName,
-        Group: item.GroupName,
-        Unit: item.UnitCode,
-        Qty: qty.value,
-      },
-    );
-    return succeeded(
-      { countId: saved.CountId, countNo: saved.CountNo, countDate: date.value },
-      "Stock added.",
-    );
-  } catch (err) {
-    if (err.number === DUPLICATE_COUNT)
-      return refused(`${item.ItemName} is already counted on this date.`);
-    throw err;
-  }
+  // The number and the line share one transaction, so a failed entry skips
+  // no PSE number.
+  const saved = await queryFirst(
+    `SET XACT_ABORT ON; BEGIN TRANSACTION;
+     EXEC sp_getapplock @Resource = 'vimpact:stock-count', @LockMode = 'Exclusive', @LockOwner = 'Transaction';
+     IF NOT EXISTS (SELECT 1 FROM dbo.TrnStockCountCounter WHERE CountYear = @Year)
+       INSERT INTO dbo.TrnStockCountCounter (CountYear, LastNo) VALUES (@Year, 0);
+     UPDATE dbo.TrnStockCountCounter SET LastNo = LastNo + 1 WHERE CountYear = @Year;
+     INSERT INTO dbo.TrnStockCount
+       (CountNo, CountDate, SubmittedBy, ItemCount, IsActive)
+     OUTPUT INSERTED.CountId, INSERTED.CountNo
+     SELECT
+       CONCAT('PSE/', @Year, '/', CASE WHEN c.LastNo < 10000
+         THEN RIGHT(CONCAT('0000', c.LastNo), 4) ELSE CAST(c.LastNo AS varchar(11)) END),
+       @CountDate, @UserId, 1, 1
+     FROM dbo.TrnStockCountCounter c
+     WHERE c.CountYear = @Year;
+     INSERT INTO dbo.TrnStockCountLine
+       (CountId, ItemId, ItemName, GroupName, UnitCode, Quantity)
+     VALUES (SCOPE_IDENTITY(), @ItemId, @Name, @Group, @Unit, @Qty);
+     COMMIT TRANSACTION;`,
+    {
+      CountDate: date.value,
+      Year: Number(date.value.slice(0, 4)),
+      UserId: user.userId,
+      ItemId: itemId,
+      Name: item.ItemName,
+      Group: item.GroupName,
+      Unit: item.UnitCode,
+      Qty: qty.value,
+    },
+  );
+  return succeeded(
+    { countId: saved.CountId, countNo: saved.CountNo },
+    "Stock added.",
+  );
 }

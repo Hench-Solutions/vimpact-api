@@ -140,20 +140,27 @@ const otherPaths = {
     "Stock",
     "Groups and items that stock can be added for",
   ),
-  "/Stock/entry": post("Stock", "Add one item's stock on a date", {
-    body: { CountDate: "2026-12-28", ItemId: 1, Quantity: 10 },
-  }),
+  "/Stock/entry": post(
+    "Stock",
+    "Add one item's stock on a date as a new entry; an item may have several",
+    {
+      body: { CountDate: "2026-12-28", ItemId: 1, Quantity: 10 },
+    },
+  ),
   "/Stock/view/dates": get(
     "Stock",
-    "Dates that have stock, with how many items",
+    "Dates that have stock, with how many entries",
   ),
-  "/Stock/view": get("Stock", "Counted items between two dates, newest first", {
+  "/Stock/view": get("Stock", "Stock entries between two dates, newest first", {
     params: [
       query("from", { type: "string", format: "date" }),
       query("to", { type: "string", format: "date" }),
       query("search", { type: "string" }),
       query("group", { type: "string" }),
     ],
+  }),
+  "/Stock/view/void": post("Stock", "Delete a stock entry (Admin only)", {
+    body: { CountId: 1, Reason: "Wrong quantity" },
   }),
   "/Report/purchases": get("Report", "Every purchase voucher"),
   "/Report/purchases/items": get("Report", "The items of one voucher"),
@@ -207,7 +214,7 @@ export const openApiSpec = {
     { name: "Dump", description: "Excel uploads and their rows" },
     { name: "Label", description: "Label printing" },
     { name: "Report", description: "Invoice reconciliation" },
-    { name: "Stock", description: "Stock masters and stock counts" },
+    { name: "Stock", description: "Stock masters and stock entries" },
   ],
   components: {
     securitySchemes: {

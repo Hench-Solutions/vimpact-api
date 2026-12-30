@@ -1,8 +1,6 @@
 // Shared stock numbers, units and dates. Extra decimals are refused, not rounded.
 import { realDay, viewerOffset } from "../utils/listFilters.js";
 
-export const HIDDEN_GROUPS = new Set(["FIXED ASSET", "General"]);
-
 const UNIT_ALIASES = {
   KG: "KG",
   KGS: "KG",
@@ -44,49 +42,40 @@ export function canonicalUnit(raw) {
   return UNIT_ALIASES[key] ?? null;
 }
 
-export function todayIso(tz) {
+function todayIso(tz) {
   const offset = viewerOffset(tz);
   return new Date(Date.now() + offset * 60_000).toISOString().slice(0, 10);
 }
 
 export function countDate(value, tz) {
   const day = realDay(value);
-  if (!day) return { error: "Choose the counting date." };
-  if (day > todayIso(tz))
-    return { error: "The counting date cannot be after today." };
+  if (!day) return { error: "Choose the date." };
+  if (day > todayIso(tz)) return { error: "The date cannot be after today." };
   return { value: day };
 }
 
+// Commas only group digits, as 1,234,567 or 12,34,567: "1,5" is not 15.
+const NUMBER = /^-?(\d+|\d{1,3}(,\d{2,3})*,\d{3})(\.\d+)?$/;
+
 function toNumber(raw) {
   if (typeof raw === "number") return raw;
-  const text = String(raw ?? "")
-    .trim()
-    .replace(/,/g, "");
-  return /^-?\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
-}
-
-function readDecimal(raw, places) {
-  const n = toNumber(raw);
-  if (!(Math.abs(n) <= MAX_QTY)) return { error: "is not a number" };
-  const scale = 10 ** places;
-  const scaled = Math.abs(n * scale);
-  if (Math.abs(scaled - Math.round(scaled)) > Math.max(1e-6, scaled * 4e-15))
-    return { error: `has more than ${places} decimal places` };
-  return { value: Math.round(n * scale) / scale };
+  const text = String(raw ?? "").trim();
+  return NUMBER.test(text) ? Number(text.replace(/,/g, "")) : NaN;
 }
 
 export function readQuantity(raw, allowsDecimals) {
   if (raw === "" || raw == null) return { error: "Enter the quantity." };
   const n = toNumber(raw);
-  if (!Number.isFinite(n) || n < 0)
-    return { error: "Quantity cannot be negative." };
+  if (!Number.isFinite(n)) return { error: "Enter the quantity as a number." };
+  if (n < 0) return { error: "Quantity cannot be negative." };
   if (n > MAX_QTY) return { error: "Quantity is too large." };
   if (!allowsDecimals) {
     if (!Number.isInteger(n))
       return { error: "This unit uses whole numbers only." };
     return { value: n };
   }
-  const read = readDecimal(n, 3);
-  if (read.error) return { error: `Quantity ${read.error}.` };
-  return read;
+  const scaled = n * 1000;
+  if (Math.abs(scaled - Math.round(scaled)) > Math.max(1e-6, scaled * 4e-15))
+    return { error: "Quantity has more than 3 decimal places." };
+  return { value: Math.round(scaled) / 1000 };
 }

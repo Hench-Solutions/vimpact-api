@@ -156,15 +156,6 @@ function newPass(guardId) {
 }
 
 function fakeStockCount(params) {
-  const hit = db
-    .query(
-      `SELECT 1 AS n FROM TrnStockCountLine l
-       JOIN TrnStockCount c ON c.CountId = l.CountId
-       WHERE c.IsActive = 1 AND substr(c.CountDate, 1, 10) = ?
-         AND l.ItemId = ?`,
-    )
-    .get(params.CountDate, params.ItemId);
-  if (hit) throw Object.assign(new Error("Already counted"), { number: 50011 });
   const year = params.Year;
   if (
     !db
@@ -203,7 +194,7 @@ function fakeStockCount(params) {
       params.Qty,
     ],
   );
-  writes.push("INSERT stock count");
+  writes.push("INSERT stock entry");
   return { CountId: row.CountId, CountNo };
 }
 
@@ -280,7 +271,7 @@ function run(sql, params = {}) {
     )
     .replace(/--[^\n]*/g, "")
     .replace(/GETDATE\(\)/g, "CURRENT_TIMESTAMP")
-    .replace(/OUTPUT INSERTED\.(UserId|DumpId|Attempt|CountId)\b/i, "")
+    .replace(/OUTPUT INSERTED\.(UserId|DumpId|Attempt)\b/i, "")
     .split(";")
     .map((s) => s.trim())
     .filter(
@@ -302,28 +293,6 @@ function run(sql, params = {}) {
         throw Object.assign(new Error(guard[3]), { number: Number(guard[2]) });
       continue;
     }
-    const missing = statement.match(
-      /^IF NOT EXISTS \(([\s\S]+)\)\s+(INSERT[\s\S]+)$/i,
-    );
-    if (missing) {
-      const used = Object.fromEntries(
-        [...missing[1].matchAll(/@(\w+)/g)].map(([, n]) => [
-          n,
-          params[n] ?? null,
-        ]),
-      );
-      if (!db.query(missing[1].replace(/@(\w+)/g, "$$$1")).all(used).length) {
-        const insertUsed = Object.fromEntries(
-          [...missing[2].matchAll(/@(\w+)/g)].map(([, n]) => [
-            n,
-            params[n] ?? null,
-          ]),
-        );
-        db.query(missing[2].replace(/@(\w+)/g, "$$$1")).run(insertUsed);
-        writes.push(missing[2]);
-      }
-      continue;
-    }
     if (/^(UPDATE|INSERT|DELETE)/i.test(statement)) writes.push(statement);
     if (failure?.pattern.test(statement) && failure.after-- === 0) {
       failure = null;
@@ -338,9 +307,7 @@ function run(sql, params = {}) {
       if (used[name] === undefined) used[name] = null;
       else if (used[name] instanceof Date)
         used[name] = used[name].toISOString().replace("T", " ").slice(0, 19);
-    const returning = /OUTPUT INSERTED\.(DumpId|Attempt|CountId)\b/i.exec(
-      sql,
-    )?.[1];
+    const returning = /OUTPUT INSERTED\.(DumpId|Attempt)\b/i.exec(sql)?.[1];
     const wantsReturning = returning && /^(INSERT|UPDATE)/i.test(statement);
     const prepared = db.query(
       statement.replace(/@(\w+)/g, "$$$1") +
