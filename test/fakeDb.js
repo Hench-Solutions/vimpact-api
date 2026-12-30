@@ -107,13 +107,13 @@ export function reset() {
     "CREATE TABLE MstStockGroup (GroupId INTEGER PRIMARY KEY AUTOINCREMENT, GroupName TEXT UNIQUE, ShowInStockEntry INTEGER DEFAULT 1, IsActive INTEGER DEFAULT 1)",
   );
   db.run(
-    "CREATE TABLE MstStockItem (ItemId INTEGER PRIMARY KEY AUTOINCREMENT, GroupId INTEGER, ItemName TEXT UNIQUE, SkuCode TEXT, UnitId INTEGER, Price REAL, PcsPerCase INTEGER, IsActive INTEGER DEFAULT 1)",
+    "CREATE TABLE MstStockItem (ItemId INTEGER PRIMARY KEY AUTOINCREMENT, GroupId INTEGER, ItemName TEXT UNIQUE, SkuCode TEXT, UnitId INTEGER, PcsPerCase INTEGER, IsActive INTEGER DEFAULT 1)",
   );
   db.run(
-    "CREATE TABLE TrnStockCount (CountId INTEGER PRIMARY KEY AUTOINCREMENT, CountNo TEXT UNIQUE, CountDate TEXT, SubmittedBy INTEGER, SubmittedAt TEXT DEFAULT CURRENT_TIMESTAMP, ItemCount INTEGER, TotalAmount REAL, IsActive INTEGER DEFAULT 1, VoidReason TEXT, VoidedBy INTEGER, VoidedAt TEXT)",
+    "CREATE TABLE TrnStockCount (CountId INTEGER PRIMARY KEY AUTOINCREMENT, CountNo TEXT UNIQUE, CountDate TEXT, SubmittedBy INTEGER, SubmittedAt TEXT DEFAULT CURRENT_TIMESTAMP, ItemCount INTEGER, IsActive INTEGER DEFAULT 1, VoidReason TEXT, VoidedBy INTEGER, VoidedAt TEXT)",
   );
   db.run(
-    "CREATE TABLE TrnStockCountLine (LineId INTEGER PRIMARY KEY AUTOINCREMENT, CountId INTEGER, ItemId INTEGER, ItemName TEXT, GroupName TEXT, UnitCode TEXT, Price REAL, Quantity REAL, Amount REAL)",
+    "CREATE TABLE TrnStockCountLine (LineId INTEGER PRIMARY KEY AUTOINCREMENT, CountId INTEGER, ItemId INTEGER, ItemName TEXT, GroupName TEXT, UnitCode TEXT, Quantity REAL)",
   );
   db.run(
     "CREATE TABLE TrnStockCountCounter (CountYear INTEGER PRIMARY KEY, LastNo INTEGER)",
@@ -193,16 +193,10 @@ function fakeStockCount(params) {
   const row = db
     .query(
       `INSERT INTO TrnStockCount
-         (CountNo, CountDate, SubmittedBy, ItemCount, TotalAmount, IsActive)
-       VALUES (?, ?, ?, ?, ?, 1) RETURNING CountId`,
+         (CountNo, CountDate, SubmittedBy, ItemCount, IsActive)
+       VALUES (?, ?, ?, ?, 1) RETURNING CountId`,
     )
-    .get(
-      CountNo,
-      params.CountDate,
-      params.UserId,
-      params.ItemCount,
-      params.TotalAmount,
-    );
+    .get(CountNo, params.CountDate, params.UserId, params.ItemCount);
   writes.push("INSERT stock count");
   return { CountId: row.CountId, CountNo };
 }

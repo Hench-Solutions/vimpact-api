@@ -2,13 +2,7 @@ import { execute, query, queryFirst } from "../db/index.js";
 import { VALIDATION_ERROR } from "../utils/constants.js";
 import { likePattern, searchText } from "../utils/listFilters.js";
 import { refused, succeeded } from "../utils/response.js";
-import {
-  bit,
-  canonicalUnit,
-  readPcsPerCase,
-  readPrice,
-  trim,
-} from "./stockQty.js";
+import { bit, canonicalUnit, readPcsPerCase, trim } from "./stockQty.js";
 
 const DUPLICATE = [2627, 2601];
 
@@ -38,7 +32,6 @@ const itemOut = (row) => ({
   unitId: row.UnitId,
   unitCode: row.UnitCode,
   allowsDecimals: bit(row.AllowsDecimals),
-  price: Number(row.Price),
   pcsPerCase: row.PcsPerCase == null ? null : Number(row.PcsPerCase),
   isActive: bit(row.IsActive),
 });
@@ -72,7 +65,7 @@ export async function listMasters(filters = {}) {
   }
   const items = await query(
     `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
-       u.UnitCode, u.AllowsDecimals, i.Price, i.PcsPerCase, i.IsActive
+       u.UnitCode, u.AllowsDecimals, i.PcsPerCase, i.IsActive
      FROM dbo.MstStockItem i
      JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
      JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
@@ -249,8 +242,6 @@ async function readItemFields(body, current) {
     return { error: "That parent group is inactive." };
   if (changingUnit && !bit(unit.IsActive))
     return { error: "That unit is inactive." };
-  const price = readPrice(body.Price ?? body.price ?? current?.Price);
-  if (price.error) return price;
   const pcs = readPcsPerCase(
     body.PcsPerCase ?? body.pcsPerCase ?? current?.PcsPerCase,
   );
@@ -264,7 +255,6 @@ async function readItemFields(body, current) {
     sku: sku || null,
     groupId,
     unitId,
-    price: price.value,
     pcs: pcs.value,
     active,
   };
@@ -276,14 +266,13 @@ async function addItem(body) {
   try {
     await execute(
       `INSERT INTO dbo.MstStockItem
-         (GroupId, ItemName, SkuCode, UnitId, Price, PcsPerCase, IsActive)
-       VALUES (@GroupId, @Name, @Sku, @UnitId, @Price, @Pcs, 1)`,
+         (GroupId, ItemName, SkuCode, UnitId, PcsPerCase, IsActive)
+       VALUES (@GroupId, @Name, @Sku, @UnitId, @Pcs, 1)`,
       {
         GroupId: fields.groupId,
         Name: fields.name,
         Sku: fields.sku,
         UnitId: fields.unitId,
-        Price: fields.price,
         Pcs: fields.pcs,
       },
     );
@@ -308,7 +297,7 @@ async function updateItem(body) {
     await execute(
       `UPDATE dbo.MstStockItem
        SET GroupId = @GroupId, ItemName = @Name, SkuCode = @Sku, UnitId = @UnitId,
-           Price = @Price, PcsPerCase = @Pcs, IsActive = @Active
+           PcsPerCase = @Pcs, IsActive = @Active
        WHERE ItemId = @Id`,
       {
         Id: id,
@@ -316,7 +305,6 @@ async function updateItem(body) {
         Name: fields.name,
         Sku: fields.sku,
         UnitId: fields.unitId,
-        Price: fields.price,
         Pcs: fields.pcs,
         Active: fields.active ? 1 : 0,
       },

@@ -17,6 +17,7 @@ describe("seeded access matches the old fixed menus", () => {
       [
         "dashboard",
         "gatepass.entries",
+        "gatepass.missed",
         "dispatch.labels",
         "stock.entry",
         "stock.view",
@@ -38,6 +39,7 @@ describe("seeded access matches the old fixed menus", () => {
     expect(keys(obj)).toEqual([
       "dashboard",
       "gatepass.entries",
+      "gatepass.missed",
       "users.list",
       "users.roles",
       "dispatch.labels",

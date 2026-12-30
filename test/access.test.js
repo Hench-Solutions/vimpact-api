@@ -48,6 +48,7 @@ const ENDPOINTS = [
   ["stock void", "/Stock/view/void", { CountId: 1, Reason: "x" }, OFFICE],
   ["purchase vouchers", "/Report/purchases", undefined, ADMIN],
   ["voucher items", "/Report/purchases/items", undefined, ADMIN],
+  ["missed gate passes", "/Report/missed-gate-passes", undefined, OFFICE],
   ["receipt report", "/Report/receipts", undefined, ADMIN],
   ["guard history", "/GatePass/list", undefined, GUARD],
   ["guard actions", "/GatePass", { Mode: "none" }, GUARD],

@@ -157,7 +157,6 @@ const STOCK_COLUMNS = [
   ["Item Details", "ItemName", "text!"],
   ["Parent Group", "GroupName", "text!"],
   ["Unit", "UnitCode", "text!"],
-  ["Price", "Price", "money!"],
   ["SKU CODE", "SkuCode", "text"],
   ["Pcs/case", "PcsPerCase", "qty"],
   ["Qty.", "Quantity", "decimal"],

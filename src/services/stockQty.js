@@ -25,7 +25,6 @@ const UNIT_ALIASES = {
 };
 
 const MAX_QTY = 2_000_000_000;
-const MAX_MONEY = 1e13;
 
 export const bit = (value) => value === true || value === 1 || value === "1";
 
@@ -68,20 +67,12 @@ function toNumber(raw) {
 
 function readDecimal(raw, places) {
   const n = toNumber(raw);
-  if (!(Math.abs(n) < MAX_MONEY)) return { error: "is not an amount" };
+  if (!(Math.abs(n) <= MAX_QTY)) return { error: "is not a number" };
   const scale = 10 ** places;
   const scaled = Math.abs(n * scale);
   if (Math.abs(scaled - Math.round(scaled)) > Math.max(1e-6, scaled * 4e-15))
     return { error: `has more than ${places} decimal places` };
   return { value: Math.round(n * scale) / scale };
-}
-
-export function readPrice(raw) {
-  if (raw === "" || raw == null) return { error: "Price is required." };
-  const read = readDecimal(raw, 2);
-  if (read.error) return { error: `Price ${read.error}.` };
-  if (read.value < 0) return { error: "Price cannot be negative." };
-  return read;
 }
 
 export function readQuantity(raw, allowsDecimals) {
@@ -99,12 +90,6 @@ export function readQuantity(raw, allowsDecimals) {
   if (read.error) return { error: `Quantity ${read.error}.` };
   return read;
 }
-
-export const lineAmount = (qty, price) => {
-  const qtyMilli = Math.round(Number(qty) * 1000);
-  const pricePaise = Math.round(Number(price) * 100);
-  return Math.round((qtyMilli * pricePaise) / 1000) / 100;
-};
 
 export function readPcsPerCase(raw) {
   if (raw === "" || raw == null) return { value: null };

@@ -1,13 +1,7 @@
 import { query, queryFirst } from "../db/index.js";
 import { VALIDATION_ERROR } from "../utils/constants.js";
 import { refused, succeeded } from "../utils/response.js";
-import {
-  bit,
-  countDate,
-  lineAmount,
-  readQuantity,
-  todayIso,
-} from "./stockQty.js";
+import { bit, countDate, readQuantity, todayIso } from "./stockQty.js";
 
 const DUPLICATE_COUNT = 50011;
 
@@ -26,7 +20,7 @@ export async function entryOptions(filters = {}) {
   const items = (
     await query(
       `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
-         u.UnitCode, u.AllowsDecimals, i.Price
+         u.UnitCode, u.AllowsDecimals
        FROM dbo.MstStockItem i
        JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
        JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
@@ -42,7 +36,6 @@ export async function entryOptions(filters = {}) {
     groupName: i.GroupName,
     unitCode: i.UnitCode,
     allowsDecimals: bit(i.AllowsDecimals),
-    price: Number(i.Price),
   }));
   const counted = (
     await query(
@@ -55,7 +48,7 @@ export async function entryOptions(filters = {}) {
   ).recordset.map((r) => ({ itemId: r.ItemId, countNo: r.CountNo }));
   const entries = (
     await query(
-      `SELECT c.CountId, c.CountNo, c.ItemCount, c.TotalAmount, u.Name AS SubmittedBy
+      `SELECT c.CountId, c.CountNo, c.ItemCount, u.Name AS SubmittedBy
        FROM dbo.TrnStockCount c
        JOIN dbo.MstUser u ON u.UserId = c.SubmittedBy
        WHERE c.IsActive = 1 AND CONVERT(varchar(10), c.CountDate, 23) = @Date
@@ -66,7 +59,6 @@ export async function entryOptions(filters = {}) {
     countId: r.CountId,
     countNo: r.CountNo,
     itemCount: Number(r.ItemCount),
-    totalAmount: Number(r.TotalAmount),
     submittedBy: r.SubmittedBy,
   }));
   return succeeded({
@@ -97,7 +89,7 @@ export async function submitCount(body, user) {
     seen.add(itemId);
     const item = await queryFirst(
       `SELECT i.ItemId, i.ItemName, i.IsActive, g.GroupName, g.IsActive AS GroupActive,
-         g.ShowInStockEntry, u.UnitCode, u.AllowsDecimals, u.IsActive AS UnitActive, i.Price
+         g.ShowInStockEntry, u.UnitCode, u.AllowsDecimals, u.IsActive AS UnitActive
        FROM dbo.MstStockItem i
        JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
        JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
@@ -118,28 +110,21 @@ export async function submitCount(body, user) {
     );
     if (qty.error)
       return refused(`${item.ItemName}: ${qty.error}`, VALIDATION_ERROR);
-    const price = Number(item.Price);
     prepared.push({
       itemId,
       itemName: item.ItemName,
       groupName: item.GroupName,
       unitCode: item.UnitCode,
-      price,
       quantity: qty.value,
-      amount: lineAmount(qty.value, price),
     });
   }
 
   const year = Number(date.value.slice(0, 4));
-  const total =
-    prepared.reduce((sum, line) => sum + Math.round(line.amount * 100), 0) /
-    100;
   const params = {
     CountDate: date.value,
     Year: year,
     UserId: user.userId,
     ItemCount: prepared.length,
-    TotalAmount: total,
   };
   const duplicate = prepared
     .map((line, i) => {
@@ -152,12 +137,10 @@ export async function submitCount(body, user) {
       params[`Name${i}`] = line.itemName;
       params[`Group${i}`] = line.groupName;
       params[`Unit${i}`] = line.unitCode;
-      params[`Price${i}`] = line.price;
       params[`Qty${i}`] = line.quantity;
-      params[`Amt${i}`] = line.amount;
       return `INSERT INTO dbo.TrnStockCountLine
-        (CountId, ItemId, ItemName, GroupName, UnitCode, Price, Quantity, Amount)
-        VALUES (@CountId, @Item${i}, @Name${i}, @Group${i}, @Unit${i}, @Price${i}, @Qty${i}, @Amt${i});`;
+        (CountId, ItemId, ItemName, GroupName, UnitCode, Quantity)
+        VALUES (@CountId, @Item${i}, @Name${i}, @Group${i}, @Unit${i}, @Qty${i});`;
     })
     .join("\n");
 
@@ -177,11 +160,11 @@ export async function submitCount(body, user) {
          INSERT INTO dbo.TrnStockCountCounter (CountYear, LastNo) VALUES (@Year, 0);
        UPDATE dbo.TrnStockCountCounter SET LastNo = LastNo + 1 WHERE CountYear = @Year;
        INSERT INTO dbo.TrnStockCount
-         (CountNo, CountDate, SubmittedBy, ItemCount, TotalAmount, IsActive)
+         (CountNo, CountDate, SubmittedBy, ItemCount, IsActive)
        OUTPUT INSERTED.CountId, INSERTED.CountNo
        SELECT
          CONCAT('PSE/', @Year, '/', RIGHT(CONCAT('0000', c.LastNo), 4)),
-         @CountDate, @UserId, @ItemCount, @TotalAmount, 1
+         @CountDate, @UserId, @ItemCount, 1
        FROM dbo.TrnStockCountCounter c
        WHERE c.CountYear = @Year;
        COMMIT TRANSACTION;`,

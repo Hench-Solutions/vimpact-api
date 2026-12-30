@@ -14,7 +14,6 @@ async function seedItem({
   group = "RAW MATERIAL",
   name = "Acid Thickner",
   unit = "KG",
-  price = 290.32,
 } = {}) {
   await masters({ Mode: "AddGroup", GroupName: group, ShowInStockEntry: true });
   const listed = await call("/Stock/masters", { as: 1 });
@@ -25,7 +24,6 @@ async function seedItem({
     ItemName: name,
     GroupId: groupId,
     UnitId: unitId,
-    Price: price,
   });
   expect(saved.status).toBe(200);
   const again = await call("/Stock/masters", { as: 1 });
@@ -36,13 +34,12 @@ describe("stock masters", () => {
   test("adds a group, item and rejects a twin name", async () => {
     const item = await seedItem();
     expect(item.unitCode).toBe("KG");
-    expect(item.price).toBe(290.32);
+    expect(item).not.toHaveProperty("price");
     const twin = await masters({
       Mode: "AddItem",
       ItemName: "Acid Thickner",
       GroupId: item.groupId,
       UnitId: item.unitId,
-      Price: 1,
     });
     expect(twin.status).toBe(422);
     expect(twin.message).toMatch(/already used/);
@@ -69,7 +66,6 @@ describe("stock masters", () => {
       ItemName: "Water",
       GroupId: groups[0].groupId,
       UnitId: litre.unitId,
-      Price: 1,
     });
     expect(refused.status).toBe(400);
     expect(kg.unitCode).toBe("KG");
@@ -137,6 +133,7 @@ describe("stock upload", () => {
     expect(rows.total).toBe(2);
     expect(rows.items[0].ItemName).toBe("Test Paste");
     expect(rows.items[0].UnitCode).toBe("KG");
+    expect(rows.items[0]).not.toHaveProperty("Price");
     expect(rows.items[1].PcsPerCase).toBe(8);
     const items = (await call("/Stock/masters?inactive=1", { as: 1 })).obj
       .items;
@@ -168,6 +165,16 @@ describe("stock upload", () => {
     expect(
       db.db.query("SELECT COUNT(*) AS n FROM TrnDumpStockRow").get().n,
     ).toBe(0);
+  });
+
+  test("accepts a masters sheet with no Price column", async () => {
+    const bytes = workbook([
+      ["Item name", "Parent group", "Unit"],
+      ["Test Paste", "RAW MATERIAL", "KG"],
+    ]);
+    expect((await uploadStock(bytes)).obj.status).toBe("completed");
+    const items = (await call("/Stock/masters", { as: 1 })).obj.items;
+    expect(items.map((i) => i.itemName)).toEqual(["Test Paste"]);
   });
 
   test("hides FIXED ASSET and General from stock entry", async () => {
@@ -206,7 +213,7 @@ describe("stock upload", () => {
 
     const rows = db.db
       .query(
-        "SELECT DumpId, ItemName, IsActive, ReplacedBy, Price FROM TrnDumpStockRow ORDER BY RowId",
+        "SELECT DumpId, ItemName, IsActive, ReplacedBy FROM TrnDumpStockRow ORDER BY RowId",
       )
       .all();
     expect(
@@ -222,10 +229,6 @@ describe("stock upload", () => {
       [later.id, "Test Paste", 1, null],
       [later.id, "Test Cap", 1, null],
     ]);
-    expect(
-      rows.find((r) => r.DumpId === later.id && r.ItemName === "Test Paste")
-        .Price,
-    ).toBe(19.75);
 
     expect((await call(`/Dump/${first.id}`, { as: 1 })).obj).toMatchObject({
       status: "completed",
@@ -250,13 +253,13 @@ describe("stock upload", () => {
       "Test Cap",
       "Test Paste",
     ]);
-    expect(items.find((i) => i.itemName === "Test Paste").price).toBe(19.75);
+    expect(items.find((i) => i.itemName === "Test Paste").unitCode).toBe("KG");
     expect(items.find((i) => i.itemName === "Test Paste").isActive).toBe(true);
     expect(items.every((i) => i.isActive)).toBe(true);
   });
 
   test("an item already in masters is updated from a Stock Status file instead of refusing the upload", async () => {
-    const item = await seedItem({ price: 10 });
+    const item = await seedItem();
     const saved = await uploadStock(
       workbook([
         ["Item Details", "Parent Group", "Unit", "Price"],
@@ -272,13 +275,13 @@ describe("stock upload", () => {
     ]);
     expect(items.find((i) => i.itemName === "Acid Thickner")).toMatchObject({
       itemId: item.itemId,
-      price: 290.32,
+      unitCode: "KG",
       isActive: true,
     });
   });
 
   test("a Stock Status file reactivates a matching inactive master and uses the new values", async () => {
-    const item = await seedItem({ price: 10 });
+    const item = await seedItem();
     expect(
       (
         await masters({
@@ -287,7 +290,6 @@ describe("stock upload", () => {
           ItemName: item.itemName,
           GroupId: item.groupId,
           UnitId: item.unitId,
-          Price: item.price,
           IsActive: false,
         })
       ).status,
@@ -295,7 +297,7 @@ describe("stock upload", () => {
     const saved = await uploadStock(
       workbook([
         ["Item Details", "Parent Group", "Unit", "Price"],
-        ["Acid Thickner", "RAW MATERIAL", "KG", 290.32],
+        ["Acid Thickner", "FINISHED GOODS", "PCS", 290.32],
       ]),
     );
     expect(saved.obj.status).toBe("completed");
@@ -305,7 +307,8 @@ describe("stock upload", () => {
     expect(items[0]).toMatchObject({
       itemId: item.itemId,
       itemName: "Acid Thickner",
-      price: 290.32,
+      groupName: "FINISHED GOODS",
+      unitCode: "PCS",
       isActive: true,
     });
   });
@@ -327,7 +330,7 @@ describe("stock upload", () => {
 });
 
 describe("stock entry and view", () => {
-  test("submits using the master price and shows change vs the previous count", async () => {
+  test("submits quantity only and shows change vs the previous count", async () => {
     const item = await seedItem();
     const first = await call("/Stock/entry", {
       as: 2,
@@ -348,9 +351,16 @@ describe("stock entry and view", () => {
     expect(second.status).toBe(200);
     const view = await call("/Stock/view?date=2026-12-28", { as: 2 });
     expect(view.status).toBe(200);
-    expect(view.obj.items[0].price).toBe(290.32);
-    expect(view.obj.items[0].amount).toBe(3629);
+    expect(view.obj.items[0].quantity).toBe(12.5);
+    expect(view.obj.items[0].unitCode).toBe("KG");
+    expect(view.obj.items[0]).not.toHaveProperty("price");
+    expect(view.obj.items[0]).not.toHaveProperty("amount");
+    expect(view.obj).not.toHaveProperty("totalAmount");
     expect(view.obj.items[0].change).toBe(2.5);
+    const stored = db.db
+      .query("SELECT Quantity FROM TrnStockCountLine WHERE ItemId = ?")
+      .all(item.itemId);
+    expect(stored.map((r) => r.Quantity)).toEqual([10, 12.5]);
   });
 
   test("refuses a future date, a PCS decimal, and a second count of the same item", async () => {
@@ -359,7 +369,6 @@ describe("stock entry and view", () => {
       group: "PACKING MATERIAL",
       name: "CAP DISHWASH",
       unit: "PCS",
-      price: 1.5,
     });
     expect(
       (

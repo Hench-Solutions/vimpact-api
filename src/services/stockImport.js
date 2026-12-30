@@ -1,5 +1,5 @@
 // Reads a BUSY Stock Status file (or a simple masters sheet) and writes the
-// items, groups and prices it lists. It does not save a stock count.
+// items, groups and units it lists. It does not save a stock count.
 import * as XLSX from "xlsx";
 
 import { bulkInsert, execute, query, queryFirst } from "../db/index.js";
@@ -10,7 +10,6 @@ import {
   HIDDEN_GROUPS,
   inferPcsPerCase,
   readPcsPerCase,
-  readPrice,
 } from "./stockQty.js";
 
 const MAX_DETAILS = 10;
@@ -40,8 +39,7 @@ function findHeadings(grid) {
     const named =
       (cells.includes("item details") || cells.includes("item name")) &&
       cells.includes("parent group") &&
-      cells.includes("unit") &&
-      (cells.includes("price") || cells.includes("price per unit"));
+      cells.includes("unit");
     if (named) return { row: i, cells };
   }
   return null;
@@ -78,7 +76,8 @@ function failFile(message, details = []) {
 
 /**
  * Rows ready to save on a Stock Status upload, or DumpFileError if the file
- * cannot update masters. Unknown units and unread prices refuse the file whole.
+ * cannot update masters. Unknown units refuse the file whole. A Price column,
+ * if the file has one, is ignored.
  */
 export async function readStockDump(bytes) {
   let grid;
@@ -91,13 +90,12 @@ export async function readStockDump(bytes) {
   if (!headings)
     failFile(
       "The headings for this file type were not found on the first sheet. Check the chosen type.",
-      ["Expected: Item Details (or Item name) | Parent Group | Unit | Price"],
+      ["Expected: Item Details (or Item name) | Parent Group | Unit"],
     );
   const { cells } = headings;
   const nameAt = col(cells, ["item details", "item name"]);
   const groupAt = col(cells, ["parent group"]);
   const unitAt = col(cells, ["unit"]);
-  const priceAt = col(cells, ["price", "price per unit"]);
   const skuAt = col(cells, ["sku code", "sku code (optional)"]);
   const packAt = col(cells, ["packaging qty.", "packaging qty", "pcs/case"]);
   const qtyAt = col(cells, ["qty.", "qty"]);
@@ -141,11 +139,6 @@ export async function readStockDump(bytes) {
       );
       continue;
     }
-    const price = readPrice(line[priceAt] ?? 0);
-    if (price.error) {
-      errors.push(`Row ${excelRow}: ${itemName}: ${price.error}`);
-      continue;
-    }
     let pcs = null;
     if (packAt >= 0 && tidy(cells[packAt]) === "pcs/case") {
       const read = readPcsPerCase(line[packAt]);
@@ -172,7 +165,6 @@ export async function readStockDump(bytes) {
       ItemName: itemName,
       GroupName: groupName,
       UnitCode: unitCode,
-      Price: price.value,
       SkuCode: sku,
       PcsPerCase: pcs,
       Quantity: quantity,
@@ -222,7 +214,6 @@ export async function applyStockMasters(rows) {
         row.ItemName,
         row.SkuCode,
         unit.UnitId,
-        row.Price,
         row.PcsPerCase,
       ]);
       masters.items.set(tidy(row.ItemName), { ItemName: row.ItemName });
@@ -233,7 +224,6 @@ export async function applyStockMasters(rows) {
         GroupId: group.GroupId,
         Sku: row.SkuCode,
         UnitId: unit.UnitId,
-        Price: row.Price,
         Pcs: row.PcsPerCase,
       });
     }
@@ -246,7 +236,7 @@ export async function applyStockMasters(rows) {
         execute(
           `UPDATE dbo.MstStockItem
            SET GroupId = @GroupId, SkuCode = @Sku, UnitId = @UnitId,
-               Price = @Price, PcsPerCase = @Pcs, IsActive = 1
+               PcsPerCase = @Pcs, IsActive = 1
            WHERE ItemId = @Id`,
           row,
         ),
@@ -261,7 +251,6 @@ export async function applyStockMasters(rows) {
         { name: "ItemName", kind: "text", nullable: false },
         { name: "SkuCode", kind: "text", nullable: true },
         { name: "UnitId", kind: "int", nullable: false },
-        { name: "Price", kind: "money", nullable: false },
         { name: "PcsPerCase", kind: "qty", nullable: true },
       ],
       adds,

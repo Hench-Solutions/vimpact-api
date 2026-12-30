@@ -153,6 +153,10 @@ const otherPaths = {
   }),
   "/Report/purchases": get("Report", "Every purchase voucher"),
   "/Report/purchases/items": get("Report", "The items of one voucher"),
+  "/Report/missed-gate-passes": get(
+    "Report",
+    "Purchase invoices whose gate pass has not been uploaded",
+  ),
   "/Report/receipts": get(
     "Report",
     "Paid invoices with their receipts and payments, and those in no receipt",

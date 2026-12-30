@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { Router } from "express";
 
 import { hasPage, requireAuth, requirePage } from "../middleware/auth.js";
+import { listMissedGatePasses } from "../services/missedGatePass.js";
 import { listPurchases, purchaseItems } from "../services/purchases.js";
 import { receiptReport } from "../services/receiptReport.js";
 import {
@@ -38,6 +39,15 @@ router.get("/purchases", purchasesPage, compressed, async (req, res) => {
 router.get("/purchases/items", purchasesPage, async (req, res) => {
   return sendEnvelope(res, await purchaseItems(req.query));
 });
+
+router.get(
+  "/missed-gate-passes",
+  requirePage(PAGES.missedGatePass),
+  compressed,
+  async (req, res) => {
+    return sendEnvelope(res, await listMissedGatePasses(req.query));
+  },
+);
 
 router.get(
   "/receipts",

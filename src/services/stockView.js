@@ -14,7 +14,7 @@ export async function listDates(filters = {}) {
   const rows = (
     await query(
       `SELECT c.CountId, CONVERT(varchar(10), c.CountDate, 23) AS CountDate,
-         c.CountNo, c.ItemCount, c.TotalAmount, u.Name AS SubmittedBy
+         c.CountNo, c.ItemCount, u.Name AS SubmittedBy
        FROM dbo.TrnStockCount c
        JOIN dbo.MstUser u ON u.UserId = c.SubmittedBy
        WHERE c.IsActive = 1
@@ -28,20 +28,16 @@ export async function listDates(filters = {}) {
     const entry = byDate.get(date) ?? {
       countDate: date,
       itemCount: 0,
-      totalAmount: 0,
       people: [],
       entries: [],
     };
     entry.itemCount += Number(row.ItemCount);
-    entry.totalAmount =
-      Math.round((entry.totalAmount + Number(row.TotalAmount)) * 100) / 100;
     if (!entry.people.includes(row.SubmittedBy))
       entry.people.push(row.SubmittedBy);
     entry.entries.push({
       countId: row.CountId,
       countNo: row.CountNo,
       itemCount: Number(row.ItemCount),
-      totalAmount: Number(row.TotalAmount),
       submittedBy: row.SubmittedBy,
     });
     byDate.set(date, entry);
@@ -70,7 +66,7 @@ export async function viewCount(filters = {}) {
   const lines = (
     await query(
       `SELECT l.ItemId, l.ItemName, l.GroupName, l.UnitCode, l.Quantity,
-         l.Price, l.Amount, c.CountNo
+         c.CountNo
        FROM dbo.TrnStockCountLine l
        JOIN dbo.TrnStockCount c ON c.CountId = l.CountId
        WHERE ${where.join(" AND ")}
@@ -92,14 +88,10 @@ export async function viewCount(filters = {}) {
       unitCode: l.UnitCode,
       quantity,
       change: prev == null ? null : Math.round((quantity - prev) * 1000) / 1000,
-      price: Number(l.Price),
-      amount: Number(l.Amount),
       countNo: l.CountNo,
     };
   });
-  const totalAmount =
-    items.reduce((sum, row) => sum + Math.round(row.amount * 100), 0) / 100;
-  return succeeded({ items, totalAmount });
+  return succeeded({ items });
 }
 
 async function previousQty(date, itemIds) {

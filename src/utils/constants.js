@@ -21,6 +21,7 @@ export const GUARD_APP = "guard";
 export const PAGES = {
   dashboard: "dashboard",
   gatePassEntries: "gatepass.entries",
+  missedGatePass: "gatepass.missed",
   users: "users.list",
   roles: "users.roles",
   dataUploads: "data.uploads",

@@ -11,7 +11,7 @@ const CHUNK = 500;
 const SEARCH_LIMIT = 20;
 
 /** "0705 / 26-27" and "0705/26-27" are the same bill. */
-const billKey = (value) =>
+export const billKey = (value) =>
   String(value ?? "")
     .toUpperCase()
     .replace(/[^A-Z0-9]/g, "");
