@@ -4,13 +4,7 @@ import * as XLSX from "xlsx";
 
 import { bulkInsert, execute, query, queryFirst } from "../db/index.js";
 import { DumpFileError } from "./dumps/errors.js";
-import {
-  bit,
-  canonicalUnit,
-  HIDDEN_GROUPS,
-  inferPcsPerCase,
-  readPcsPerCase,
-} from "./stockQty.js";
+import { bit, canonicalUnit, HIDDEN_GROUPS } from "./stockQty.js";
 
 const MAX_DETAILS = 10;
 const HEADING_SEARCH = 40;
@@ -76,8 +70,8 @@ function failFile(message, details = []) {
 
 /**
  * Rows ready to save on a Stock Status upload, or DumpFileError if the file
- * cannot update masters. Unknown units refuse the file whole. A Price column,
- * if the file has one, is ignored.
+ * cannot update masters. Unknown units refuse the file whole. Price and
+ * pcs/case columns, if the file has them, are ignored.
  */
 export async function readStockDump(bytes) {
   let grid;
@@ -97,7 +91,6 @@ export async function readStockDump(bytes) {
   const groupAt = col(cells, ["parent group"]);
   const unitAt = col(cells, ["unit"]);
   const skuAt = col(cells, ["sku code", "sku code (optional)"]);
-  const packAt = col(cells, ["packaging qty.", "packaging qty", "pcs/case"]);
   const qtyAt = col(cells, ["qty.", "qty"]);
   const masters = await loadMasters();
   const rows = [];
@@ -139,17 +132,6 @@ export async function readStockDump(bytes) {
       );
       continue;
     }
-    let pcs = null;
-    if (packAt >= 0 && tidy(cells[packAt]) === "pcs/case") {
-      const read = readPcsPerCase(line[packAt]);
-      if (read.error) {
-        errors.push(`Row ${excelRow}: ${itemName}: ${read.error}`);
-        continue;
-      }
-      pcs = read.value;
-    } else if (packAt >= 0) {
-      pcs = inferPcsPerCase(line[packAt], qtyAt >= 0 ? line[qtyAt] : null);
-    }
     const sku = skuAt >= 0 ? String(line[skuAt] ?? "").trim() || null : null;
     if (sku && sku.length > 50) {
       errors.push(`Row ${excelRow}: ${itemName}: SKU is too long.`);
@@ -166,7 +148,6 @@ export async function readStockDump(bytes) {
       GroupName: groupName,
       UnitCode: unitCode,
       SkuCode: sku,
-      PcsPerCase: pcs,
       Quantity: quantity,
     });
     if (errors.length >= MAX_DETAILS) break;
@@ -209,13 +190,7 @@ export async function applyStockMasters(rows) {
     const unit = masters.units.get(row.UnitCode);
     const known = masters.items.get(tidy(row.ItemName));
     if (!known) {
-      adds.push([
-        group.GroupId,
-        row.ItemName,
-        row.SkuCode,
-        unit.UnitId,
-        row.PcsPerCase,
-      ]);
+      adds.push([group.GroupId, row.ItemName, row.SkuCode, unit.UnitId]);
       masters.items.set(tidy(row.ItemName), { ItemName: row.ItemName });
     } else {
       // The later file wins: matching masters take its values and stay active.
@@ -224,7 +199,6 @@ export async function applyStockMasters(rows) {
         GroupId: group.GroupId,
         Sku: row.SkuCode,
         UnitId: unit.UnitId,
-        Pcs: row.PcsPerCase,
       });
     }
   }
@@ -236,7 +210,7 @@ export async function applyStockMasters(rows) {
         execute(
           `UPDATE dbo.MstStockItem
            SET GroupId = @GroupId, SkuCode = @Sku, UnitId = @UnitId,
-               PcsPerCase = @Pcs, IsActive = 1
+               IsActive = 1
            WHERE ItemId = @Id`,
           row,
         ),
@@ -251,7 +225,6 @@ export async function applyStockMasters(rows) {
         { name: "ItemName", kind: "text", nullable: false },
         { name: "SkuCode", kind: "text", nullable: true },
         { name: "UnitId", kind: "int", nullable: false },
-        { name: "PcsPerCase", kind: "qty", nullable: true },
       ],
       adds,
     );

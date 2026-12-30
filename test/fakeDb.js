@@ -107,7 +107,7 @@ export function reset() {
     "CREATE TABLE MstStockGroup (GroupId INTEGER PRIMARY KEY AUTOINCREMENT, GroupName TEXT UNIQUE, ShowInStockEntry INTEGER DEFAULT 1, IsActive INTEGER DEFAULT 1)",
   );
   db.run(
-    "CREATE TABLE MstStockItem (ItemId INTEGER PRIMARY KEY AUTOINCREMENT, GroupId INTEGER, ItemName TEXT UNIQUE, SkuCode TEXT, UnitId INTEGER, PcsPerCase INTEGER, IsActive INTEGER DEFAULT 1)",
+    "CREATE TABLE MstStockItem (ItemId INTEGER PRIMARY KEY AUTOINCREMENT, GroupId INTEGER, ItemName TEXT UNIQUE, SkuCode TEXT, UnitId INTEGER, IsActive INTEGER DEFAULT 1)",
   );
   db.run(
     "CREATE TABLE TrnStockCount (CountId INTEGER PRIMARY KEY AUTOINCREMENT, CountNo TEXT UNIQUE, CountDate TEXT, SubmittedBy INTEGER, SubmittedAt TEXT DEFAULT CURRENT_TIMESTAMP, ItemCount INTEGER, IsActive INTEGER DEFAULT 1, VoidReason TEXT, VoidedBy INTEGER, VoidedAt TEXT)",
@@ -156,22 +156,15 @@ function newPass(guardId) {
 }
 
 function fakeStockCount(params) {
-  const itemIds = Object.keys(params)
-    .filter((key) => /^Item\d+$/.test(key))
-    .map((key) => params[key]);
-  if (itemIds.length) {
-    const marks = itemIds.map(() => "?").join(", ");
-    const hit = db
-      .query(
-        `SELECT 1 AS n FROM TrnStockCountLine l
-         JOIN TrnStockCount c ON c.CountId = l.CountId
-         WHERE c.IsActive = 1 AND substr(c.CountDate, 1, 10) = ?
-           AND l.ItemId IN (${marks})`,
-      )
-      .get(params.CountDate, ...itemIds);
-    if (hit)
-      throw Object.assign(new Error("Already counted"), { number: 50011 });
-  }
+  const hit = db
+    .query(
+      `SELECT 1 AS n FROM TrnStockCountLine l
+       JOIN TrnStockCount c ON c.CountId = l.CountId
+       WHERE c.IsActive = 1 AND substr(c.CountDate, 1, 10) = ?
+         AND l.ItemId = ?`,
+    )
+    .get(params.CountDate, params.ItemId);
+  if (hit) throw Object.assign(new Error("Already counted"), { number: 50011 });
   const year = params.Year;
   if (
     !db
@@ -194,9 +187,22 @@ function fakeStockCount(params) {
     .query(
       `INSERT INTO TrnStockCount
          (CountNo, CountDate, SubmittedBy, ItemCount, IsActive)
-       VALUES (?, ?, ?, ?, 1) RETURNING CountId`,
+       VALUES (?, ?, ?, 1, 1) RETURNING CountId`,
     )
-    .get(CountNo, params.CountDate, params.UserId, params.ItemCount);
+    .get(CountNo, params.CountDate, params.UserId);
+  db.run(
+    `INSERT INTO TrnStockCountLine
+       (CountId, ItemId, ItemName, GroupName, UnitCode, Quantity)
+     VALUES (?, ?, ?, ?, ?, ?)`,
+    [
+      row.CountId,
+      params.ItemId,
+      params.Name,
+      params.Group,
+      params.Unit,
+      params.Qty,
+    ],
+  );
   writes.push("INSERT stock count");
   return { CountId: row.CountId, CountNo };
 }

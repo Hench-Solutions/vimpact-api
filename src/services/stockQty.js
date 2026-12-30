@@ -90,26 +90,3 @@ export function readQuantity(raw, allowsDecimals) {
   if (read.error) return { error: `Quantity ${read.error}.` };
   return read;
 }
-
-export function readPcsPerCase(raw) {
-  if (raw === "" || raw == null) return { value: null };
-  const n = toNumber(raw);
-  if (!Number.isInteger(n) || n < 1)
-    return { error: "Pieces per case must be a whole number above zero." };
-  return { value: n };
-}
-
-/** BUSY packaging "N CASE M PCS" plus quantity → pieces per case, or null. */
-export function inferPcsPerCase(packaging, qty) {
-  const match = /([-\d.,]+)\s*CASE\s+([-\d.,]+)\s*PCS/i.exec(
-    String(packaging ?? ""),
-  );
-  if (!match || qty == null || qty === "") return null;
-  const cases = Number(String(match[1]).replace(/,/g, ""));
-  const extra = Number(String(match[2]).replace(/,/g, ""));
-  const total = Number(qty);
-  if (!cases || !Number.isFinite(extra) || !Number.isFinite(total)) return null;
-  const per = (total - extra) / cases;
-  if (!Number.isInteger(per) || per < 1) return null;
-  return per;
-}

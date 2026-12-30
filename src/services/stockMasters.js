@@ -1,8 +1,7 @@
 import { execute, query, queryFirst } from "../db/index.js";
 import { VALIDATION_ERROR } from "../utils/constants.js";
-import { likePattern, searchText } from "../utils/listFilters.js";
 import { refused, succeeded } from "../utils/response.js";
-import { bit, canonicalUnit, readPcsPerCase, trim } from "./stockQty.js";
+import { bit, canonicalUnit, trim } from "./stockQty.js";
 
 const DUPLICATE = [2627, 2601];
 
@@ -32,14 +31,11 @@ const itemOut = (row) => ({
   unitId: row.UnitId,
   unitCode: row.UnitCode,
   allowsDecimals: bit(row.AllowsDecimals),
-  pcsPerCase: row.PcsPerCase == null ? null : Number(row.PcsPerCase),
   isActive: bit(row.IsActive),
 });
 
-export async function listMasters(filters = {}) {
-  const search = searchText(filters.search);
-  const groupId = Number(filters.groupId || filters.group) || null;
-  const inactive = String(filters.inactive ?? "") === "1";
+/** Every unit, group and item, inactive ones too. */
+export async function listMasters() {
   const units = await query(
     `SELECT u.UnitId, u.UnitCode, u.UnitName, u.AllowsDecimals, u.IsActive,
        (SELECT COUNT(*) FROM dbo.MstStockItem i WHERE i.UnitId = u.UnitId) AS ItemCount
@@ -50,28 +46,13 @@ export async function listMasters(filters = {}) {
        (SELECT COUNT(*) FROM dbo.MstStockItem i WHERE i.GroupId = g.GroupId) AS ItemCount
      FROM dbo.MstStockGroup g ORDER BY g.GroupName`,
   );
-  const where = ["1 = 1"];
-  const params = {};
-  if (!inactive) where.push("i.IsActive = 1");
-  if (groupId) {
-    where.push("i.GroupId = @GroupId");
-    params.GroupId = groupId;
-  }
-  if (search) {
-    where.push(
-      "(i.ItemName LIKE @Search ESCAPE '!' OR i.SkuCode LIKE @Search ESCAPE '!')",
-    );
-    params.Search = likePattern(search);
-  }
   const items = await query(
     `SELECT i.ItemId, i.ItemName, i.SkuCode, i.GroupId, g.GroupName, i.UnitId,
-       u.UnitCode, u.AllowsDecimals, i.PcsPerCase, i.IsActive
+       u.UnitCode, u.AllowsDecimals, i.IsActive
      FROM dbo.MstStockItem i
      JOIN dbo.MstStockGroup g ON g.GroupId = i.GroupId
      JOIN dbo.MstStockUnit u ON u.UnitId = i.UnitId
-     WHERE ${where.join(" AND ")}
      ORDER BY g.GroupName, i.ItemName`,
-    params,
   );
   return succeeded({
     units: units.recordset.map(unitOut),
@@ -242,10 +223,6 @@ async function readItemFields(body, current) {
     return { error: "That parent group is inactive." };
   if (changingUnit && !bit(unit.IsActive))
     return { error: "That unit is inactive." };
-  const pcs = readPcsPerCase(
-    body.PcsPerCase ?? body.pcsPerCase ?? current?.PcsPerCase,
-  );
-  if (pcs.error) return pcs;
   const active = flag(
     body.IsActive ?? body.isActive,
     current ? bit(current.IsActive) : true,
@@ -255,7 +232,6 @@ async function readItemFields(body, current) {
     sku: sku || null,
     groupId,
     unitId,
-    pcs: pcs.value,
     active,
   };
 }
@@ -266,14 +242,13 @@ async function addItem(body) {
   try {
     await execute(
       `INSERT INTO dbo.MstStockItem
-         (GroupId, ItemName, SkuCode, UnitId, PcsPerCase, IsActive)
-       VALUES (@GroupId, @Name, @Sku, @UnitId, @Pcs, 1)`,
+         (GroupId, ItemName, SkuCode, UnitId, IsActive)
+       VALUES (@GroupId, @Name, @Sku, @UnitId, 1)`,
       {
         GroupId: fields.groupId,
         Name: fields.name,
         Sku: fields.sku,
         UnitId: fields.unitId,
-        Pcs: fields.pcs,
       },
     );
   } catch (err) {
@@ -297,7 +272,7 @@ async function updateItem(body) {
     await execute(
       `UPDATE dbo.MstStockItem
        SET GroupId = @GroupId, ItemName = @Name, SkuCode = @Sku, UnitId = @UnitId,
-           PcsPerCase = @Pcs, IsActive = @Active
+           IsActive = @Active
        WHERE ItemId = @Id`,
       {
         Id: id,
@@ -305,7 +280,6 @@ async function updateItem(body) {
         Name: fields.name,
         Sku: fields.sku,
         UnitId: fields.unitId,
-        Pcs: fields.pcs,
         Active: fields.active ? 1 : 0,
       },
     );

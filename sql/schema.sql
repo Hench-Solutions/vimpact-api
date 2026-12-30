@@ -358,7 +358,6 @@ CREATE TABLE dbo.TrnDumpStockRow (
   GroupName nvarchar(100) NOT NULL,
   UnitCode nvarchar(20) NOT NULL,
   SkuCode nvarchar(50) NULL,
-  PcsPerCase int NULL,
   Quantity decimal(18,3) NULL,
   IsActive bit NOT NULL DEFAULT ((1)),
   ReplacedBy int NULL,
@@ -532,7 +531,6 @@ CREATE TABLE dbo.MstStockItem (
   ItemName nvarchar(200) NOT NULL,
   SkuCode nvarchar(50) NULL,
   UnitId int NOT NULL,
-  PcsPerCase int NULL,
   IsActive bit NOT NULL DEFAULT ((1)),
   CONSTRAINT PK_MstStockItem PRIMARY KEY CLUSTERED (ItemId),
   CONSTRAINT UQ_MstStockItem_Name UNIQUE NONCLUSTERED (ItemName)

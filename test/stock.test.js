@@ -35,6 +35,7 @@ describe("stock masters", () => {
     const item = await seedItem();
     expect(item.unitCode).toBe("KG");
     expect(item).not.toHaveProperty("price");
+    expect(item).not.toHaveProperty("pcsPerCase");
     const twin = await masters({
       Mode: "AddItem",
       ItemName: "Acid Thickner",
@@ -134,9 +135,8 @@ describe("stock upload", () => {
     expect(rows.items[0].ItemName).toBe("Test Paste");
     expect(rows.items[0].UnitCode).toBe("KG");
     expect(rows.items[0]).not.toHaveProperty("Price");
-    expect(rows.items[1].PcsPerCase).toBe(8);
-    const items = (await call("/Stock/masters?inactive=1", { as: 1 })).obj
-      .items;
+    expect(rows.items[1]).not.toHaveProperty("PcsPerCase");
+    const items = (await call("/Stock/masters", { as: 1 })).obj.items;
     expect(items.map((i) => i.itemName).sort()).toEqual([
       "Test Bottle",
       "Test Paste",
@@ -165,6 +165,17 @@ describe("stock upload", () => {
     expect(
       db.db.query("SELECT COUNT(*) AS n FROM TrnDumpStockRow").get().n,
     ).toBe(0);
+  });
+
+  test("ignores a Pcs/case column, whatever it holds", async () => {
+    const bytes = workbook([
+      ["Item name", "Parent group", "Unit", "Pcs/case"],
+      ["Test Paste", "RAW MATERIAL", "KG", 12],
+      ["Test Cap", "PACKING MATERIAL", "PCS", "n/a"],
+    ]);
+    const saved = await uploadStock(bytes);
+    expect(saved.obj.status).toBe("completed");
+    expect(saved.obj.rowCount).toBe(2);
   });
 
   test("accepts a masters sheet with no Price column", async () => {
@@ -246,8 +257,7 @@ describe("stock upload", () => {
       ["Test Bottle", null],
     ]);
 
-    const items = (await call("/Stock/masters?inactive=1", { as: 1 })).obj
-      .items;
+    const items = (await call("/Stock/masters", { as: 1 })).obj.items;
     expect(items.map((i) => i.itemName).sort()).toEqual([
       "Test Bottle",
       "Test Cap",
@@ -301,8 +311,7 @@ describe("stock upload", () => {
       ]),
     );
     expect(saved.obj.status).toBe("completed");
-    const items = (await call("/Stock/masters?inactive=1", { as: 1 })).obj
-      .items;
+    const items = (await call("/Stock/masters", { as: 1 })).obj.items;
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({
       itemId: item.itemId,
@@ -330,13 +339,15 @@ describe("stock upload", () => {
 });
 
 describe("stock entry and view", () => {
-  test("submits quantity only and shows change vs the previous count", async () => {
+  test("adds quantity only and shows change vs the previous count", async () => {
     const item = await seedItem();
     const first = await call("/Stock/entry", {
       as: 2,
       body: {
         CountDate: "2026-12-21",
-        Lines: [{ ItemId: item.itemId, Quantity: 10, Price: 1 }],
+        ItemId: item.itemId,
+        Quantity: 10,
+        Price: 1,
       },
     });
     expect(first.status).toBe(200);
@@ -345,11 +356,14 @@ describe("stock entry and view", () => {
       as: 2,
       body: {
         CountDate: "2026-12-28",
-        Lines: [{ ItemId: item.itemId, Quantity: 12.5 }],
+        ItemId: item.itemId,
+        Quantity: 12.5,
       },
     });
     expect(second.status).toBe(200);
-    const view = await call("/Stock/view?date=2026-12-28", { as: 2 });
+    const view = await call("/Stock/view?from=2026-12-28&to=2026-12-28", {
+      as: 2,
+    });
     expect(view.status).toBe(200);
     expect(view.obj.items[0].quantity).toBe(12.5);
     expect(view.obj.items[0].unitCode).toBe("KG");
@@ -357,6 +371,12 @@ describe("stock entry and view", () => {
     expect(view.obj.items[0]).not.toHaveProperty("amount");
     expect(view.obj).not.toHaveProperty("totalAmount");
     expect(view.obj.items[0].change).toBe(2.5);
+    expect(view.obj.items[0].countId).toBe(second.obj.countId);
+    expect(view.obj.items[0].submittedBy).toBe("office");
+    expect((await call("/Stock/view/dates", { as: 2 })).obj.dates).toEqual([
+      { countDate: "2026-12-28", itemCount: 1 },
+      { countDate: "2026-12-21", itemCount: 1 },
+    ]);
     const stored = db.db
       .query("SELECT Quantity FROM TrnStockCountLine WHERE ItemId = ?")
       .all(item.itemId);
@@ -376,7 +396,8 @@ describe("stock entry and view", () => {
           as: 2,
           body: {
             CountDate: "2099-01-01",
-            Lines: [{ ItemId: paste.itemId, Quantity: 1 }],
+            ItemId: paste.itemId,
+            Quantity: 1,
           },
         })
       ).status,
@@ -387,7 +408,8 @@ describe("stock entry and view", () => {
           as: 2,
           body: {
             CountDate: "2026-12-28",
-            Lines: [{ ItemId: cap.itemId, Quantity: 1.5 }],
+            ItemId: cap.itemId,
+            Quantity: 1.5,
           },
         })
       ).message,
@@ -398,7 +420,8 @@ describe("stock entry and view", () => {
           as: 2,
           body: {
             CountDate: "2026-12-28",
-            Lines: [{ ItemId: paste.itemId, Quantity: 1 }],
+            ItemId: paste.itemId,
+            Quantity: 1,
           },
         })
       ).status,
@@ -407,7 +430,8 @@ describe("stock entry and view", () => {
       as: 1,
       body: {
         CountDate: "2026-12-28",
-        Lines: [{ ItemId: paste.itemId, Quantity: 2 }],
+        ItemId: paste.itemId,
+        Quantity: 2,
       },
     });
     expect(again.status).toBe(422);
@@ -416,13 +440,16 @@ describe("stock entry and view", () => {
       as: 2,
       body: {
         CountDate: "2026-12-28",
-        Lines: [{ ItemId: cap.itemId, Quantity: 2 }],
+        ItemId: cap.itemId,
+        Quantity: 2,
       },
     });
     expect(next.status).toBe(200);
     expect(Number(next.obj.countNo.slice(-4))).toBe(
       Number(
-        (await call("/Stock/view?date=2026-12-28", { as: 2 })).obj.items
+        (
+          await call("/Stock/view?from=2026-12-28&to=2026-12-28", { as: 2 })
+        ).obj.items
           .find((row) => row.itemId === paste.itemId)
           .countNo.slice(-4),
       ) + 1,
@@ -435,7 +462,8 @@ describe("stock entry and view", () => {
       as: 2,
       body: {
         CountDate: "2026-12-28",
-        Lines: [{ ItemId: item.itemId, Quantity: 3 }],
+        ItemId: item.itemId,
+        Quantity: 3,
       },
     });
     expect(
@@ -458,9 +486,69 @@ describe("stock entry and view", () => {
       as: 2,
       body: {
         CountDate: "2026-12-28",
-        Lines: [{ ItemId: item.itemId, Quantity: 4 }],
+        ItemId: item.itemId,
+        Quantity: 4,
       },
     });
     expect(again.status).toBe(200);
+  });
+
+  test("lists a date range newest first, filtered, with change from before it", async () => {
+    const paste = await seedItem();
+    const cap = await seedItem({ group: "PACKING", name: "Cap", unit: "PCS" });
+    for (const [CountDate, item, Quantity] of [
+      ["2026-11-30", paste, 5],
+      ["2026-12-01", paste, 8],
+      ["2026-12-10", cap, 4],
+      ["2026-12-20", paste, 6],
+    ])
+      await call("/Stock/entry", {
+        as: 2,
+        body: { CountDate, ItemId: item.itemId, Quantity },
+      });
+    const view = async (q) => (await call(`/Stock/view?${q}`, { as: 2 })).obj;
+    const range = "from=2026-12-01&to=2026-12-20";
+    expect(
+      (await view(range)).items.map((i) => [i.countDate, i.change]),
+    ).toEqual([
+      ["2026-12-20", -2],
+      ["2026-12-10", null],
+      ["2026-12-01", 3],
+    ]);
+    expect((await view("to=2026-11-30")).items).toHaveLength(1);
+    expect((await view(`${range}&search=cap`)).items).toHaveLength(1);
+    const grouped = await view(`${range}&group=PACKING`);
+    expect(grouped.items.map((i) => i.itemName)).toEqual(["Cap"]);
+    expect(grouped.groups).toEqual(["PACKING", "RAW MATERIAL"]);
+  });
+
+  test("refuses an entry with no item", async () => {
+    const res = await call("/Stock/entry", {
+      as: 2,
+      body: { CountDate: "2026-12-28", Quantity: 1 },
+    });
+    expect(res.status).toBe(400);
+  });
+
+  test("either stock page opens the counts; only stock.entry adds", async () => {
+    const item = await seedItem();
+    const body = { CountDate: "2026-12-28", ItemId: item.itemId, Quantity: 1 };
+    db.db.run("INSERT INTO MapRolePage VALUES ('Despatch', 'stock.view')");
+    expect((await call("/Stock/view/dates", { as: 3 })).status).toBe(200);
+    expect(
+      (await call("/Stock/view?from=2026-12-28&to=2026-12-28", { as: 3 }))
+        .status,
+    ).toBe(200);
+    expect((await call("/Stock/entry/options", { as: 3 })).status).toBe(403);
+    expect((await call("/Stock/entry", { as: 3, body })).status).toBe(403);
+
+    db.db.run(
+      "DELETE FROM MapRolePage WHERE RoleKey = 'OfficeStaff' AND PageKey = 'stock.view'",
+    );
+    expect((await call("/Stock/entry", { as: 2, body })).status).toBe(200);
+    expect(
+      (await call("/Stock/view?from=2026-12-28&to=2026-12-28", { as: 2 })).obj
+        .items,
+    ).toHaveLength(1);
   });
 });

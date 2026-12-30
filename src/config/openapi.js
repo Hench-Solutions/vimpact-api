@@ -127,7 +127,7 @@ const otherPaths = {
     { body: { bill: "INV/1" } },
   ),
   "/Stock/masters": {
-    ...get("Stock", "Units, groups and items"),
+    ...get("Stock", "Every unit, group and item"),
     ...post(
       "Stock",
       "AddUnit | UpdateUnit | AddGroup | UpdateGroup | AddItem | UpdateItem",
@@ -138,18 +138,22 @@ const otherPaths = {
   },
   "/Stock/entry/options": get(
     "Stock",
-    "Items that can be counted, and counts already on a date",
+    "Groups and items that stock can be added for",
   ),
-  "/Stock/entry": post("Stock", "Submit a stock count", {
-    body: { CountDate: "2026-12-28", Lines: [{ ItemId: 1, Quantity: 10 }] },
+  "/Stock/entry": post("Stock", "Add one item's stock on a date", {
+    body: { CountDate: "2026-12-28", ItemId: 1, Quantity: 10 },
   }),
   "/Stock/view/dates": get(
     "Stock",
-    "Counting dates that have a submitted count",
+    "Dates that have stock, with how many items",
   ),
-  "/Stock/view": get("Stock", "The counted items on one date"),
-  "/Stock/view/void": post("Stock", "Void a submitted count", {
-    body: { CountId: 1, Reason: "Wrong quantity" },
+  "/Stock/view": get("Stock", "Counted items between two dates, newest first", {
+    params: [
+      query("from", { type: "string", format: "date" }),
+      query("to", { type: "string", format: "date" }),
+      query("search", { type: "string" }),
+      query("group", { type: "string" }),
+    ],
   }),
   "/Report/purchases": get("Report", "Every purchase voucher"),
   "/Report/purchases/items": get("Report", "The items of one voucher"),
@@ -203,7 +207,7 @@ export const openApiSpec = {
     { name: "Dump", description: "Excel uploads and their rows" },
     { name: "Label", description: "Label printing" },
     { name: "Report", description: "Invoice reconciliation" },
-    { name: "Stock", description: "Stock masters, entry and view" },
+    { name: "Stock", description: "Stock masters and stock counts" },
   ],
   components: {
     securitySchemes: {

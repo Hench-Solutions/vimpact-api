@@ -42,7 +42,7 @@ const ENDPOINTS = [
   ["stock masters", "/Stock/masters", undefined, ADMIN],
   ["stock masters save", "/Stock/masters", { Mode: "AddGroup" }, ADMIN],
   ["stock entry options", "/Stock/entry/options", undefined, OFFICE],
-  ["stock entry submit", "/Stock/entry", { CountDate: "2026-12-28" }, OFFICE],
+  ["stock entry add", "/Stock/entry", { CountDate: "2026-12-28" }, OFFICE],
   ["stock view dates", "/Stock/view/dates", undefined, OFFICE],
   ["stock view", "/Stock/view", undefined, OFFICE],
   ["stock void", "/Stock/view/void", { CountId: 1, Reason: "x" }, OFFICE],

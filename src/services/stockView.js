@@ -8,116 +8,100 @@ import { likePattern, realDay, searchText } from "../utils/listFilters.js";
 import { refused, succeeded } from "../utils/response.js";
 import { bit, trim } from "./stockQty.js";
 
-export async function listDates(filters = {}) {
-  const month = String(filters.month ?? "").trim();
-  const monthOk = /^\d{4}-\d{2}$/.test(month) ? month : "";
+export async function listDates() {
   const rows = (
     await query(
-      `SELECT c.CountId, CONVERT(varchar(10), c.CountDate, 23) AS CountDate,
-         c.CountNo, c.ItemCount, u.Name AS SubmittedBy
+      `SELECT CONVERT(varchar(10), c.CountDate, 23) AS CountDate,
+         SUM(c.ItemCount) AS ItemCount
        FROM dbo.TrnStockCount c
-       JOIN dbo.MstUser u ON u.UserId = c.SubmittedBy
        WHERE c.IsActive = 1
-       ORDER BY c.CountDate DESC, c.CountId`,
+       GROUP BY c.CountDate
+       ORDER BY c.CountDate DESC`,
     )
   ).recordset;
-  const byDate = new Map();
-  for (const row of rows) {
-    const date = String(row.CountDate).slice(0, 10);
-    if (monthOk && !date.startsWith(monthOk)) continue;
-    const entry = byDate.get(date) ?? {
-      countDate: date,
-      itemCount: 0,
-      people: [],
-      entries: [],
-    };
-    entry.itemCount += Number(row.ItemCount);
-    if (!entry.people.includes(row.SubmittedBy))
-      entry.people.push(row.SubmittedBy);
-    entry.entries.push({
-      countId: row.CountId,
-      countNo: row.CountNo,
+  return succeeded({
+    dates: rows.map((row) => ({
+      countDate: String(row.CountDate).slice(0, 10),
       itemCount: Number(row.ItemCount),
-      submittedBy: row.SubmittedBy,
-    });
-    byDate.set(date, entry);
-  }
-  return succeeded({ dates: [...byDate.values()] });
+    })),
+  });
 }
 
+/**
+ * Counted items, newest first, each with its change from that item's count
+ * before. filters: { search, group, from, to }. `groups` lists every group
+ * counted in those dates.
+ * shortcut: all are sent at once; page here when a reply nears 4.5 MB.
+ */
 export async function viewCount(filters = {}) {
-  const date = realDay(filters.date);
-  if (!date) return refused("Choose a counting date.", VALIDATION_ERROR);
+  const from = realDay(filters.from);
+  const to = realDay(filters.to);
   const search = searchText(filters.search);
   const group = String(filters.group ?? "").trim();
-  const where = [
-    "c.IsActive = 1",
-    "CONVERT(varchar(10), c.CountDate, 23) = @Date",
-  ];
-  const params = { Date: date };
-  if (search) {
-    where.push("l.ItemName LIKE @Search ESCAPE '!'");
-    params.Search = likePattern(search);
+  const where = ["1 = 1"];
+  const params = {};
+  if (from) {
+    where.push("s.CountDate >= @From");
+    params.From = from;
   }
+  if (to) params.To = to;
+  const inDates = where.join(" AND ");
   if (group) {
-    where.push("l.GroupName = @Group");
+    where.push("s.GroupName = @Group");
     params.Group = group;
   }
-  const lines = (
-    await query(
-      `SELECT l.ItemId, l.ItemName, l.GroupName, l.UnitCode, l.Quantity,
-         c.CountNo
+  if (search) {
+    const fits = ["s.ItemName", "s.GroupName", "s.CountNo", "s.SubmittedBy"]
+      .map((name) => `${name} LIKE @Search ESCAPE '!'`)
+      .join(" OR ");
+    where.push(`(${fits})`);
+    params.Search = likePattern(search);
+  }
+  // The count before may lie outside the dates and filters asked for.
+  const counted = `(SELECT l.LineId, l.ItemId, l.ItemName, l.GroupName, l.UnitCode,
+         l.Quantity, CONVERT(varchar(10), c.CountDate, 23) AS CountDate,
+         c.CountId, c.CountNo, c.ItemCount, u.Name AS SubmittedBy,
+         LAG(l.Quantity) OVER (PARTITION BY l.ItemId ORDER BY c.CountDate, c.CountId) AS Previous
        FROM dbo.TrnStockCountLine l
        JOIN dbo.TrnStockCount c ON c.CountId = l.CountId
+       JOIN dbo.MstUser u ON u.UserId = c.SubmittedBy
+       WHERE c.IsActive = 1${to ? " AND CONVERT(varchar(10), c.CountDate, 23) <= @To" : ""}) s`;
+  const [lines, groups] = await Promise.all([
+    query(
+      `SELECT s.* FROM ${counted}
        WHERE ${where.join(" AND ")}
-       ORDER BY l.GroupName, l.ItemName`,
+       ORDER BY s.CountDate DESC, s.CountId DESC, s.LineId DESC`,
       params,
-    )
-  ).recordset;
-  const previous = await previousQty(
-    date,
-    lines.map((l) => l.ItemId),
-  );
-  const items = lines.map((l) => {
-    const prev = previous.get(l.ItemId);
+    ),
+    query(
+      `SELECT DISTINCT s.GroupName FROM ${counted}
+       WHERE ${inDates} ORDER BY s.GroupName`,
+      params,
+    ),
+  ]);
+  const items = lines.recordset.map((l) => {
     const quantity = Number(l.Quantity);
     return {
+      countDate: l.CountDate,
       itemId: l.ItemId,
       itemName: l.ItemName,
       groupName: l.GroupName,
       unitCode: l.UnitCode,
       quantity,
-      change: prev == null ? null : Math.round((quantity - prev) * 1000) / 1000,
+      change:
+        l.Previous == null ?
+          null
+        : Math.round((quantity - Number(l.Previous)) * 1000) / 1000,
+      countId: l.CountId,
       countNo: l.CountNo,
+      entryItems: Number(l.ItemCount),
+      submittedBy: l.SubmittedBy,
     };
   });
-  return succeeded({ items });
-}
-
-async function previousQty(date, itemIds) {
-  const map = new Map();
-  if (!itemIds.length) return map;
-  const params = { Date: date };
-  const marks = itemIds.map((id, i) => {
-    params[`Item${i}`] = id;
-    return `@Item${i}`;
+  return succeeded({
+    items,
+    groups: groups.recordset.map((g) => g.GroupName),
   });
-  const rows = (
-    await query(
-      `SELECT l.ItemId, l.Quantity
-       FROM dbo.TrnStockCountLine l
-       JOIN dbo.TrnStockCount c ON c.CountId = l.CountId
-       WHERE c.IsActive = 1
-         AND CONVERT(varchar(10), c.CountDate, 23) < @Date
-         AND l.ItemId IN (${marks.join(", ")})
-       ORDER BY c.CountDate DESC`,
-      params,
-    )
-  ).recordset;
-  for (const row of rows) {
-    if (!map.has(row.ItemId)) map.set(row.ItemId, Number(row.Quantity));
-  }
-  return map;
 }
 
 export async function voidCount(body, user) {
