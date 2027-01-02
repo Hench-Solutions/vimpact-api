@@ -551,6 +551,9 @@ CREATE TABLE dbo.TrnStockCount (
   VoidReason nvarchar(300) NULL,
   VoidedBy int NULL,
   VoidedAt datetime NULL,
+  IsPublished bit NOT NULL DEFAULT ((1)),
+  PublishedBy int NULL,
+  PublishedAt datetime NULL,
   CONSTRAINT PK_TrnStockCount PRIMARY KEY CLUSTERED (CountId),
   CONSTRAINT UQ_TrnStockCount_No UNIQUE NONCLUSTERED (CountNo)
 );
@@ -624,6 +627,7 @@ ALTER TABLE dbo.TrnGatePassPhoto ADD CONSTRAINT FK__TrnGatePa__GateP__7BB05806 F
 ALTER TABLE dbo.MstStockItem ADD CONSTRAINT FK_MstStockItem_Group FOREIGN KEY (GroupId) REFERENCES dbo.MstStockGroup (GroupId);
 ALTER TABLE dbo.MstStockItem ADD CONSTRAINT FK_MstStockItem_Unit FOREIGN KEY (UnitId) REFERENCES dbo.MstStockUnit (UnitId);
 ALTER TABLE dbo.TrnStockCount ADD CONSTRAINT FK_TrnStockCount_SubmittedBy FOREIGN KEY (SubmittedBy) REFERENCES dbo.MstUser (UserId);
+ALTER TABLE dbo.TrnStockCount ADD CONSTRAINT FK_TrnStockCount_PublishedBy FOREIGN KEY (PublishedBy) REFERENCES dbo.MstUser (UserId);
 ALTER TABLE dbo.TrnStockCount ADD CONSTRAINT FK_TrnStockCount_VoidedBy FOREIGN KEY (VoidedBy) REFERENCES dbo.MstUser (UserId);
 ALTER TABLE dbo.TrnStockCountLine ADD CONSTRAINT FK_TrnStockCountLine_Count FOREIGN KEY (CountId) REFERENCES dbo.TrnStockCount (CountId);
 ALTER TABLE dbo.TrnStockCountLine ADD CONSTRAINT FK_TrnStockCountLine_Item FOREIGN KEY (ItemId) REFERENCES dbo.MstStockItem (ItemId);
@@ -639,14 +643,12 @@ INSERT INTO dbo.MstRole (RoleKey, DisplayName, AppType, IsSystem) VALUES
   (N'OfficeStaff', N'Coordinator', N'office', 0),
   (N'SuperAdmin', N'Super Admin', N'office', 1);
 
--- stock.entry and stock.view are two levels of the one Stock Entries page:
--- either opens it, and only stock.entry may add to it.
 INSERT INTO dbo.MstPage (PageKey, SectionTitle, [Title], [Path], [Description], SortOrder, IsComingSoon, IsAdminOnly) VALUES
   (N'dashboard', N'Dashboard', N'Dashboard', N'/dashboard', NULL, 10, 0, 0),
   (N'data.uploads', N'Data Uploads', N'Data Uploads', N'/data-uploads', N'Upload bank, Flipkart, invoice, voucher and stock files', 65, 0, 0),
   (N'dispatch.labels', N'Dispatch', N'Label Printing', N'/dispatch/labels', N'Print box labels from Excel', 60, 0, 0),
-  (N'stock.entry', N'Stock', N'Stock Entries: Add', N'/stock', N'View and add stock entries (includes viewing)', 62, 0, 0),
-  (N'stock.view', N'Stock', N'Stock Entries: View', N'/stock', N'View stock entries', 63, 0, 0),
+  (N'stock.entry', N'Stock', N'Stock Entry', N'/stock/entry', N'Add stock, review it and publish', 62, 0, 0),
+  (N'stock.view', N'Stock', N'Stock View', N'/stock/view', N'View published stock', 63, 0, 0),
   (N'stock.masters', N'Stock', N'Stock Masters', N'/stock/masters', N'Groups, items and units', 64, 0, 1),
   (N'gatepass.entries', N'Gate Pass', N'All Entries', N'/gatepass/all', N'Browse and open gate passes', 30, 0, 0),
   (N'gatepass.missed', N'Gate Pass', N'Missed Gate Pass', N'/gatepass/missed', N'Purchase invoices whose gate pass has not been uploaded', 35, 0, 0),

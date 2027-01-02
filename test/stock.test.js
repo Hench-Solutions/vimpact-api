@@ -394,6 +394,17 @@ describe("stock upload", () => {
   });
 });
 
+/** Publishes whatever is waiting for review. */
+async function publishAll() {
+  const { items } = (await call("/Stock/entry/drafts", { as: 1 })).obj;
+  if (!items.length) return;
+  const res = await call("/Stock/entry/publish", {
+    as: 1,
+    body: { CountIds: items.map((i) => i.countId) },
+  });
+  expect(res.status).toBe(200);
+}
+
 describe("stock entry and view", () => {
   test("adds an entry and lists it", async () => {
     const item = await seedItem();
@@ -416,6 +427,7 @@ describe("stock entry and view", () => {
       },
     });
     expect(second.status).toBe(200);
+    await publishAll();
     const view = await call("/Stock/view?from=2026-12-28&to=2026-12-28", {
       as: 2,
     });
@@ -477,6 +489,7 @@ describe("stock entry and view", () => {
         })
       ).status,
     ).toBe(200);
+    await publishAll();
     const next = await call("/Stock/entry", {
       as: 2,
       body: {
@@ -509,6 +522,7 @@ describe("stock entry and view", () => {
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
     expect(second.obj.countNo).not.toBe(first.obj.countNo);
+    await publishAll();
     const listed = async () =>
       (await call("/Stock/view", { as: 2 })).obj.items.map((i) => i.quantity);
     expect(await listed()).toEqual([4, 3]);
@@ -532,6 +546,7 @@ describe("stock entry and view", () => {
         Quantity: 3,
       },
     });
+    await publishAll();
     const remove = (as) =>
       call("/Stock/view/void", {
         as,
@@ -550,6 +565,7 @@ describe("stock entry and view", () => {
       as: 2,
       body: { CountDate: "2026-12-28", ItemId: item.itemId, Quantity: 3 },
     });
+    await publishAll();
     db.afterStatement(/SELECT CountId, IsActive/, () =>
       db.db.run("UPDATE TrnStockCount SET IsActive = 0"),
     );
@@ -591,6 +607,7 @@ describe("stock entry and view", () => {
         as: 2,
         body: { CountDate, ItemId: item.itemId, Quantity },
       });
+    await publishAll();
     const view = async (q) => (await call(`/Stock/view?${q}`, { as: 2 })).obj;
     const range = "from=2026-12-01&to=2026-12-20";
     expect(
@@ -615,25 +632,155 @@ describe("stock entry and view", () => {
     expect(res.status).toBe(400);
   });
 
-  test("either stock page opens the entries; only stock.entry adds", async () => {
+  test("each stock page opens only its own calls", async () => {
     const item = await seedItem();
     const body = { CountDate: "2026-12-28", ItemId: item.itemId, Quantity: 1 };
+    const status = async (path, options) =>
+      (await call(path, { as: 3, ...options })).status;
     db.db.run("INSERT INTO MapRolePage VALUES ('Despatch', 'stock.view')");
-    expect((await call("/Stock/view/dates", { as: 3 })).status).toBe(200);
-    expect(
-      (await call("/Stock/view?from=2026-12-28&to=2026-12-28", { as: 3 }))
-        .status,
-    ).toBe(200);
-    expect((await call("/Stock/entry/options", { as: 3 })).status).toBe(403);
-    expect((await call("/Stock/entry", { as: 3, body })).status).toBe(403);
+    expect(await status("/Stock/view/dates")).toBe(200);
+    expect(await status("/Stock/view")).toBe(200);
+    for (const path of ["/Stock/entry/options", "/Stock/entry/drafts"])
+      expect(await status(path)).toBe(403);
+    for (const path of ["entry", "entry/publish", "entry/remove"])
+      expect(await status(`/Stock/${path}`, { body })).toBe(403);
 
     db.db.run(
-      "DELETE FROM MapRolePage WHERE RoleKey = 'OfficeStaff' AND PageKey = 'stock.view'",
+      "UPDATE MapRolePage SET PageKey = 'stock.entry' WHERE RoleKey = 'Despatch' AND PageKey = 'stock.view'",
     );
-    expect((await call("/Stock/entry", { as: 2, body })).status).toBe(200);
-    expect(
-      (await call("/Stock/view?from=2026-12-28&to=2026-12-28", { as: 2 })).obj
-        .items,
-    ).toHaveLength(1);
+    expect(await status("/Stock/entry", { body })).toBe(200);
+    expect(await status("/Stock/entry/drafts")).toBe(200);
+    expect(await status("/Stock/view")).toBe(403);
+    expect(await status("/Stock/view/dates")).toBe(403);
+  });
+});
+
+describe("review and publish", () => {
+  let item;
+  beforeEach(async () => {
+    item = await seedItem();
+  });
+  async function addOne(Quantity = 3) {
+    const res = await call("/Stock/entry", {
+      as: 2,
+      body: { CountDate: "2026-12-28", ItemId: item.itemId, Quantity },
+    });
+    return res.obj.countId;
+  }
+  const drafts = async () =>
+    (await call("/Stock/entry/drafts", { as: 2 })).obj.items;
+  const shown = async () =>
+    (await call("/Stock/view", { as: 2 })).obj.items.map((i) => i.countId);
+  const post = (path, body, as = 2) => call(`/Stock/${path}`, { as, body });
+
+  test("an added entry waits in the review list and is not viewable", async () => {
+    const id = await addOne();
+    expect(await drafts()).toMatchObject([
+      { countId: id, quantity: 3, submittedBy: "office" },
+    ]);
+    expect(await shown()).toEqual([]);
+    expect((await call("/Stock/view/dates", { as: 2 })).obj.dates).toEqual([]);
+  });
+
+  test("publishing moves it to the view; publishing again does nothing", async () => {
+    const id = await addOne();
+    const first = await post("entry/publish", { CountIds: [id] });
+    expect(first.obj.published).toBe(1);
+    expect(await drafts()).toEqual([]);
+    expect(await shown()).toEqual([id]);
+    expect((await post("entry/publish", { CountIds: [id] })).status).toBe(422);
+  });
+
+  test("only the entries named are published", async () => {
+    const first = await addOne();
+    const second = await addOne(4);
+    await post("entry/publish", { CountIds: [first] });
+    expect(await shown()).toEqual([first]);
+    expect((await drafts()).map((d) => d.countId)).toEqual([second]);
+  });
+
+  test("a wrong entry can be removed in review, but not after publishing", async () => {
+    const wrong = await addOne();
+    const right = await addOne(4);
+    expect((await post("entry/remove", { CountId: wrong })).status).toBe(200);
+    expect((await drafts()).map((d) => d.countId)).toEqual([right]);
+    await post("entry/publish", { CountIds: [wrong, right] });
+    expect(await shown()).toEqual([right]);
+    expect((await post("entry/remove", { CountId: right })).status).toBe(422);
+    expect(await shown()).toEqual([right]);
+  });
+
+  test("publish needs a list of entries", async () => {
+    for (const CountIds of [undefined, [], ["x"], [1.5]])
+      expect((await post("entry/publish", { CountIds })).status).toBe(400);
+  });
+
+  const change = (id, over = {}) => ({
+    CountId: id,
+    CountDate: "2026-12-27",
+    ItemId: item.itemId,
+    Quantity: 8,
+    ...over,
+  });
+
+  test("anyone who can add may edit a waiting entry, someone else's too", async () => {
+    const id = await addOne(); // added by user 2; user 1 edits it
+    const other = await seedItem({ name: "Soap Noodles" });
+    const res = await post(
+      "entry/edit",
+      change(id, { ItemId: other.itemId }),
+      1,
+    );
+    expect(res.status).toBe(200);
+    expect(await drafts()).toMatchObject([
+      {
+        countId: id,
+        countDate: "2026-12-27",
+        itemName: "Soap Noodles",
+        quantity: 8,
+        submittedBy: "office",
+      },
+    ]);
+  });
+
+  test("a bad quantity or a future date changes nothing", async () => {
+    const id = await addOne();
+    for (const over of [{ Quantity: -1 }, { CountDate: "2999-01-01" }])
+      expect((await post("entry/edit", change(id, over))).status).toBe(400);
+    expect(await drafts()).toMatchObject([
+      { countDate: "2026-12-28", quantity: 3 },
+    ]);
+  });
+
+  test("after publishing only Admin can edit", async () => {
+    const id = await addOne();
+    await post("entry/publish", { CountIds: [id] });
+    expect((await post("entry/edit", change(id), 1)).status).toBe(422);
+    // User 2 is office staff: may view and add, but not change what is published.
+    expect((await post("view/edit", change(id), 2)).status).toBe(422);
+    expect((await post("view/edit", change(id), 1)).status).toBe(200);
+    expect((await call("/Stock/view", { as: 2 })).obj.items).toMatchObject([
+      { countId: id, quantity: 8 },
+    ]);
+  });
+
+  test("an item since deactivated can still have its quantity corrected", async () => {
+    const id = await addOne();
+    await masters({
+      Mode: "UpdateItem",
+      ItemId: item.itemId,
+      ItemName: item.itemName,
+      GroupId: item.groupId,
+      UnitId: item.unitId,
+      IsActive: false,
+    });
+    expect((await post("entry/edit", change(id))).status).toBe(200);
+    expect((await drafts())[0].quantity).toBe(8);
+  });
+
+  test("a removed entry cannot be edited", async () => {
+    const id = await addOne();
+    await post("entry/remove", { CountId: id });
+    expect((await post("entry/edit", change(id))).status).toBe(422);
   });
 });

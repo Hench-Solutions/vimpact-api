@@ -110,7 +110,7 @@ export function reset() {
     "CREATE TABLE MstStockItem (ItemId INTEGER PRIMARY KEY AUTOINCREMENT, GroupId INTEGER, ItemName TEXT UNIQUE, SkuCode TEXT, UnitId INTEGER, IsActive INTEGER DEFAULT 1)",
   );
   db.run(
-    "CREATE TABLE TrnStockCount (CountId INTEGER PRIMARY KEY AUTOINCREMENT, CountNo TEXT UNIQUE, CountDate TEXT, SubmittedBy INTEGER, SubmittedAt TEXT DEFAULT CURRENT_TIMESTAMP, ItemCount INTEGER, IsActive INTEGER DEFAULT 1, VoidReason TEXT, VoidedBy INTEGER, VoidedAt TEXT)",
+    "CREATE TABLE TrnStockCount (CountId INTEGER PRIMARY KEY AUTOINCREMENT, CountNo TEXT UNIQUE, CountDate TEXT, SubmittedBy INTEGER, SubmittedAt TEXT DEFAULT CURRENT_TIMESTAMP, ItemCount INTEGER, IsActive INTEGER DEFAULT 1, VoidReason TEXT, VoidedBy INTEGER, VoidedAt TEXT, IsPublished INTEGER NOT NULL DEFAULT 1, PublishedBy INTEGER, PublishedAt TEXT)",
   );
   db.run(
     "CREATE TABLE TrnStockCountLine (LineId INTEGER PRIMARY KEY AUTOINCREMENT, CountId INTEGER, ItemId INTEGER, ItemName TEXT, GroupName TEXT, UnitCode TEXT, Quantity REAL)",
@@ -177,8 +177,8 @@ function fakeStockCount(params) {
   const row = db
     .query(
       `INSERT INTO TrnStockCount
-         (CountNo, CountDate, SubmittedBy, ItemCount, IsActive)
-       VALUES (?, ?, ?, 1, 1) RETURNING CountId`,
+         (CountNo, CountDate, SubmittedBy, ItemCount, IsActive, IsPublished)
+       VALUES (?, ?, ?, 1, 1, 0) RETURNING CountId`,
     )
     .get(CountNo, params.CountDate, params.UserId);
   db.run(

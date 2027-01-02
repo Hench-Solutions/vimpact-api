@@ -42,13 +42,10 @@ export const MSG_FORBIDDEN = "You do not have access to this.";
 export const MSG_SESSION_EXPIRED = "Session expired. Please log in again.";
 export const MSG_ACCOUNT_DEACTIVATED =
   "This account has been deactivated. Contact your office.";
-export const MSG_SERVER_ERROR =
-  "An unexpected error occurred. Please try again.";
 export const MSG_SAVED = "Record saved successfully.";
 export const MSG_DELETED = "Record deleted successfully.";
 export const MSG_MOBILE_NOT_FOUND =
   "This mobile number is not registered. Ask your office to add it.";
-export const MSG_PIN_ALREADY_SET = "PIN already set for this account.";
 export const MSG_INCORRECT_PIN = "Incorrect PIN.";
 
 /** ClaimTypes.NameIdentifier URI — required for JWT interchange with the .NET API. */

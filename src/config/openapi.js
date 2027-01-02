@@ -142,22 +142,40 @@ const otherPaths = {
   ),
   "/Stock/entry": post(
     "Stock",
-    "Add one item's stock on a date as a new entry; an item may have several",
+    "Add one item's stock on a date as a new entry, waiting for review",
     {
       body: { CountDate: "2026-12-28", ItemId: 1, Quantity: 10 },
     },
   ),
+  "/Stock/entry/drafts": get("Stock", "Entries waiting for review"),
+  "/Stock/entry/edit": post("Stock", "Change an entry waiting for review", {
+    body: { CountId: 1, CountDate: "2026-12-28", ItemId: 1, Quantity: 10 },
+  }),
+  "/Stock/entry/publish": post("Stock", "Publish the named entries", {
+    body: { CountIds: [1, 2] },
+  }),
+  "/Stock/entry/remove": post("Stock", "Remove an unpublished entry", {
+    body: { CountId: 1 },
+  }),
   "/Stock/view/dates": get(
     "Stock",
     "Dates that have stock, with how many entries",
   ),
-  "/Stock/view": get("Stock", "Stock entries between two dates, newest first", {
-    params: [
-      query("from", { type: "string", format: "date" }),
-      query("to", { type: "string", format: "date" }),
-      query("search", { type: "string" }),
-      query("group", { type: "string" }),
-    ],
+  "/Stock/view": get(
+    "Stock",
+    "Published entries between two dates, newest first",
+    {
+      params: [
+        query("from", { type: "string", format: "date" }),
+        query("to", { type: "string", format: "date" }),
+        query("search", { type: "string" }),
+        query("group", { type: "string" }),
+      ],
+    },
+  ),
+  "/Stock/view/options": get("Stock", "Items a published entry can be put on"),
+  "/Stock/view/edit": post("Stock", "Change a published entry (Admin only)", {
+    body: { CountId: 1, CountDate: "2026-12-28", ItemId: 1, Quantity: 10 },
   }),
   "/Stock/view/void": post("Stock", "Delete a stock entry (Admin only)", {
     body: { CountId: 1, Reason: "Wrong quantity" },

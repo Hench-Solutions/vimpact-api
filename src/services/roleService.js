@@ -23,6 +23,10 @@ const invalid = (errorMessage) => refused(errorMessage, VALIDATION_ERROR);
 /** `user` is the signed-in person's access, as requireAuth sets it. */
 export const isSuperAdmin = (user) => user?.role === SUPER_ADMIN_ROLE;
 
+/** Admin or Super Admin: the two who may change or delete what others rely on. */
+export const isAdmin = (user) =>
+  user?.role === ADMIN_ROLE || isSuperAdmin(user);
+
 /** The role stored under exactly this key, or null. */
 export async function getRole(key) {
   const row = await queryFirst(

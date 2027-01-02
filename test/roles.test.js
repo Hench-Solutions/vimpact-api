@@ -423,13 +423,14 @@ describe("what Roles & Pages saves is what is enforced", () => {
     ["no access", ["dashboard"], 403, 403],
     ["view only", ["stock.view"], 200, 403],
     ["view and add", ["stock.entry", "stock.view"], 200, 200],
-    ["stock.entry alone", ["stock.entry"], 200, 200],
+    ["entry only", ["stock.entry"], 403, 200],
   ]) {
     test(`Stock Entries, ${level}`, async () => {
       expect((await update(PageKeys)).status).toBe(200);
       expect(stored("Despatch")).toEqual([...PageKeys].sort());
       const { obj } = await call("/Me", { as: 3 });
-      if (add === 200 || view === 200) expect(obj.homePath).toBe("/stock");
+      if (add === 200) expect(obj.homePath).toBe("/stock/entry");
+      else if (view === 200) expect(obj.homePath).toBe("/stock/view");
       expect((await call("/Stock/view/dates", { as: 3 })).status).toBe(view);
       expect((await call("/Stock/entry/options", { as: 3 })).status).toBe(add);
     });
@@ -463,12 +464,12 @@ describe("pages seeded by schema.sql", () => {
     );
   });
 
-  test("both stock keys open the one Stock Entries page", () => {
-    for (const key of [PAGES.stockEntry, PAGES.stockView]) {
-      const page = live.find((p) => p.key === key);
-      expect(page.path).toBe("/stock");
-      expect(page.title).toStartWith("Stock Entries");
-    }
+  test("stock entry and stock view are two pages", () => {
+    expect(
+      [PAGES.stockEntry, PAGES.stockView].map(
+        (key) => live.find((p) => p.key === key).path,
+      ),
+    ).toEqual(["/stock/entry", "/stock/view"]);
   });
 
   test("managing users, roles and stock masters is for Admin alone", () => {

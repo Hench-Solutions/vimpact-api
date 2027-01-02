@@ -1,12 +1,11 @@
 import { execute, query, queryFirst } from "../db/index.js";
-import {
-  ADMIN_ROLE,
-  SUPER_ADMIN_ROLE,
-  VALIDATION_ERROR,
-} from "../utils/constants.js";
+import { VALIDATION_ERROR } from "../utils/constants.js";
 import { likePattern, realDay, searchText } from "../utils/listFilters.js";
 import { refused, succeeded } from "../utils/response.js";
+import { isAdmin } from "./roleService.js";
+import { editEntry } from "./stockLine.js";
 import { bit, trim } from "./stockQty.js";
+import { entryItem, entryRows } from "./stockRows.js";
 
 export async function listDates() {
   const rows = (
@@ -14,7 +13,7 @@ export async function listDates() {
       `SELECT CONVERT(varchar(10), c.CountDate, 23) AS CountDate,
          SUM(c.ItemCount) AS ItemCount
        FROM dbo.TrnStockCount c
-       WHERE c.IsActive = 1
+       WHERE c.IsActive = 1 AND c.IsPublished = 1
        GROUP BY c.CountDate
        ORDER BY c.CountDate DESC`,
     )
@@ -28,7 +27,7 @@ export async function listDates() {
 }
 
 /**
- * Stock entries, newest first. filters: { search, group, from, to }.
+ * Published stock entries, newest first. filters: { search, group, from, to }.
  * `groups` lists every group with entries in those dates.
  * shortcut: all are sent at once; page here when a reply nears 4.5 MB.
  */
@@ -38,7 +37,7 @@ export async function viewCount(filters = {}) {
   const search = searchText(filters.search);
   const group = String(filters.group ?? "").trim();
   // Filtered on the stored date, so its index can be used.
-  const dated = ["c.IsActive = 1"];
+  const dated = ["c.IsActive = 1", "c.IsPublished = 1"];
   const where = ["1 = 1"];
   const params = {};
   if (from) {
@@ -60,13 +59,7 @@ export async function viewCount(filters = {}) {
     where.push(`(${fits})`);
     params.Search = likePattern(search);
   }
-  const entries = `(SELECT l.LineId, l.ItemName, l.GroupName, l.UnitCode,
-         l.Quantity, CONVERT(varchar(10), c.CountDate, 23) AS CountDate,
-         c.CountId, c.CountNo, u.Name AS SubmittedBy
-       FROM dbo.TrnStockCountLine l
-       JOIN dbo.TrnStockCount c ON c.CountId = l.CountId
-       JOIN dbo.MstUser u ON u.UserId = c.SubmittedBy
-       WHERE ${dated.join(" AND ")}) s`;
+  const entries = `(${entryRows(dated.join(" AND "), "")}) s`;
   const [lines, groups] = await Promise.all([
     query(
       `SELECT s.* FROM ${entries}
@@ -80,25 +73,20 @@ export async function viewCount(filters = {}) {
       params,
     ),
   ]);
-  const items = lines.recordset.map((l) => ({
-    countDate: l.CountDate,
-    itemName: l.ItemName,
-    groupName: l.GroupName,
-    unitCode: l.UnitCode,
-    quantity: Number(l.Quantity),
-    countId: l.CountId,
-    countNo: l.CountNo,
-    submittedBy: l.SubmittedBy,
-  }));
   return succeeded({
-    items,
+    items: lines.recordset.map(entryItem),
     groups: groups.recordset.map((g) => g.GroupName),
   });
 }
 
+export async function editCount(body, user) {
+  if (!isAdmin(user))
+    return refused("Only Admin can edit a published stock entry.");
+  return editEntry(body, true);
+}
+
 export async function voidCount(body, user) {
-  if (user.role !== ADMIN_ROLE && user.role !== SUPER_ADMIN_ROLE)
-    return refused("Only Admin can delete a stock entry.");
+  if (!isAdmin(user)) return refused("Only Admin can delete a stock entry.");
   const id = Number(body.CountId);
   const reason = trim(body.Reason, 300);
   if (reason.error) return refused(`Reason ${reason.error}.`, VALIDATION_ERROR);

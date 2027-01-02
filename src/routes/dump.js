@@ -18,19 +18,11 @@ import {
   listRows,
   listTypes,
 } from "../services/dumps/views.js";
-import {
-  ADMIN_ROLE,
-  FORBIDDEN,
-  MSG_FORBIDDEN,
-  PAGES,
-  SUPER_ADMIN_ROLE,
-} from "../utils/constants.js";
+import { isAdmin } from "../services/roleService.js";
+import { FORBIDDEN, MSG_FORBIDDEN, PAGES } from "../utils/constants.js";
 import { fail, sendEnvelope, validationError } from "../utils/response.js";
 
 const router = Router();
-/** The page lets a role upload and read; deleting is for Admin alone. */
-const canDelete = (user) =>
-  user.role === ADMIN_ROLE || user.role === SUPER_ADMIN_ROLE;
 router.use(requirePage(PAGES.dataUploads));
 
 const reply = (handler) => async (req, res) => {
@@ -43,7 +35,7 @@ router.get(
 );
 router.get(
   "/list",
-  reply((req) => listDumps(req.query, canDelete(req.user))),
+  reply((req) => listDumps(req.query, isAdmin(req.user))),
 );
 router.get(
   "/records",
@@ -51,7 +43,7 @@ router.get(
 );
 router.get(
   "/:id",
-  reply((req) => getDump(req.params.id, canDelete(req.user))),
+  reply((req) => getDump(req.params.id, isAdmin(req.user))),
 );
 router.get(
   "/:id/rows",
@@ -83,7 +75,7 @@ router.post("/", async (req, res) => {
       return sendEnvelope(res, answer);
     }
     case "Delete":
-      if (!canDelete(req.user)) return fail(res, FORBIDDEN, MSG_FORBIDDEN);
+      if (!isAdmin(req.user)) return fail(res, FORBIDDEN, MSG_FORBIDDEN);
       return sendEnvelope(res, await deleteDump(req.user.userId, DumpId));
     case "Cancel":
       return sendEnvelope(res, await cancelUpload(req.user.userId, DumpId));

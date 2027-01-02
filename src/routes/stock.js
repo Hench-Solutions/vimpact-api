@@ -1,20 +1,28 @@
 import { Router } from "express";
 
-import { hasPage, requireAuth, requirePage } from "../middleware/auth.js";
-import { addCount, entryOptions } from "../services/stockEntry.js";
+import { requirePage } from "../middleware/auth.js";
+import {
+  addCount,
+  entryOptions,
+  listDrafts,
+  publishDrafts,
+  removeDraft,
+} from "../services/stockEntry.js";
+import { editEntry } from "../services/stockLine.js";
 import { listMasters, saveMasters } from "../services/stockMasters.js";
-import { listDates, viewCount, voidCount } from "../services/stockView.js";
+import {
+  editCount,
+  listDates,
+  viewCount,
+  voidCount,
+} from "../services/stockView.js";
 import { PAGES } from "../utils/constants.js";
 import { sendEnvelope } from "../utils/response.js";
 
 const router = Router();
 const mastersPage = requirePage(PAGES.stockMasters);
 const entryPage = requirePage(PAGES.stockEntry);
-// Either key opens the one stock page; only stock.entry may add to it.
-const entryOrView = requireAuth(
-  (access) =>
-    hasPage(access, PAGES.stockEntry) || hasPage(access, PAGES.stockView),
-);
+const viewPage = requirePage(PAGES.stockView);
 
 router.get("/masters", mastersPage, async (req, res) => {
   return sendEnvelope(res, await listMasters());
@@ -30,13 +38,32 @@ router.post("/entry", entryPage, async (req, res) => {
   return sendEnvelope(res, await addCount(req.body || {}, req.user));
 });
 
-router.get("/view/dates", entryOrView, async (req, res) => {
+router.get("/entry/drafts", entryPage, async (req, res) => {
+  return sendEnvelope(res, await listDrafts());
+});
+router.post("/entry/edit", entryPage, async (req, res) => {
+  return sendEnvelope(res, await editEntry(req.body || {}, false));
+});
+router.post("/entry/publish", entryPage, async (req, res) => {
+  return sendEnvelope(res, await publishDrafts(req.body || {}, req.user));
+});
+router.post("/entry/remove", entryPage, async (req, res) => {
+  return sendEnvelope(res, await removeDraft(req.body || {}, req.user));
+});
+
+router.get("/view/dates", viewPage, async (req, res) => {
   return sendEnvelope(res, await listDates());
 });
-router.get("/view", entryOrView, async (req, res) => {
+router.get("/view", viewPage, async (req, res) => {
   return sendEnvelope(res, await viewCount(req.query));
 });
-router.post("/view/void", entryOrView, async (req, res) => {
+router.get("/view/options", viewPage, async (req, res) => {
+  return sendEnvelope(res, await entryOptions());
+});
+router.post("/view/edit", viewPage, async (req, res) => {
+  return sendEnvelope(res, await editCount(req.body || {}, req.user));
+});
+router.post("/view/void", viewPage, async (req, res) => {
   return sendEnvelope(res, await voidCount(req.body || {}, req.user));
 });
 
