@@ -1,11 +1,13 @@
 // The Receipt Check report: every paid or part paid invoice, with its
-// receipts beside what the reconciliation has as paid.
+// receipts beside what the reconciliation has as paid. One settled by debit
+// notes alone, and in no receipt, is left out: no money is due a receipt.
 import { succeeded } from "../utils/response.js";
 import { currentReceipts } from "./dumps/receipts.js";
-import { billKey } from "./reconciliation/build.js";
+import { billKey, isSettled, SET_OFF_ONLY } from "./reconciliation/build.js";
 import { reconciledInvoices } from "./reconciliation/report.js";
 
-const isPaid = (invoice) => /^(Fully|Partly) paid/.test(invoice.Status);
+const isPaid = ({ Status }) =>
+  isSettled(Status) || Status.startsWith("Partly paid");
 
 /** Money booked to an account; a voucher's bank and rounding lines are not. */
 const isReceived = (line) =>
@@ -77,6 +79,10 @@ export async function receiptReport() {
   return succeeded({
     items: reconciled
       .filter(isPaid)
+      .filter(
+        (invoice) =>
+          invoice.Utrs !== SET_OFF_ONLY || byBill.has(billKey(invoice.BillNo)),
+      )
       .map((invoice) => ({
         invoiceNo: invoice.BillNo,
         invoiceDate: invoice.InvoiceDate,

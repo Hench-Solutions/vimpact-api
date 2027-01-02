@@ -434,6 +434,28 @@ describe("reconciliation rules", () => {
     expect(rows[0].Checks).toBe("CC1/26 probable bank match (by amount only)");
   });
 
+  test("debit notes alone settle an invoice, with no UTR to speak of", () => {
+    const [row] = run({
+      invoices: [invoice(1)],
+      payments: [
+        pay(1, 1179, null, { CheckNumber: "S1", BankCharges: 0 }),
+        pay(9, -1179, null, {
+          InvoiceType: "CREDIT",
+          InvoiceNumber: "20261105-29-SDN-ERP1",
+          InvoiceAmount: -1179,
+          CheckNumber: "S1",
+          BankCharges: 0,
+        }),
+      ],
+      bank: [],
+    });
+    expect(row).toMatchObject({
+      Status: "Settled by debit note",
+      SetOff: 1179,
+      Outstanding: 0,
+    });
+  });
+
   test("a set-off settles without money in the bank", () => {
     const note = {
       InvoiceType: "CREDIT",

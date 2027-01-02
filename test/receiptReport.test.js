@@ -131,6 +131,39 @@ describe("receipts against what was paid", () => {
     expect((await report()).obj.receiptsUpTo).toBe("2026-10-15");
   });
 
+  test("one settled by debit notes alone is listed only if a receipt has it", async () => {
+    for (const [bill, id] of [
+      ["VIJ/5/2026-27", 50],
+      ["VIJ/6/2026-27", 60],
+    ]) {
+      invoice(bill, "2026-10-04");
+      const ref = `20261001-29-${bill}`;
+      for (const [RowId, InvoiceType, PaymentAmount] of [
+        [id, "STANDARD", 1180],
+        [id + 1, "CREDIT", -1180],
+      ])
+        add("TrnNormPayment", {
+          Source: "payout",
+          DumpId: 2,
+          RowId,
+          Party: "Flipkart",
+          InvoiceRef: InvoiceType === "CREDIT" ? `DN-${id}` : ref,
+          InvoiceType,
+          InvoiceAmount: PaymentAmount,
+          PaymentAmount,
+          PaymentDate: "2026-10-14",
+          PaymentRef: `CHK-${id}`,
+        });
+    }
+    line(901, "2026-10-15", "RECP/6", "VIJ/6/2026-27", 1180);
+    const listed = (await items()).map((r) => r.invoiceNo);
+    expect(listed).toContain("VIJ/6/2026-27");
+    expect(listed).not.toContain("VIJ/5/2026-27");
+    // Neither waits for money: only VIJ/4 is still unpaid.
+    const { obj } = await call("/Report/outstanding", { as: 1 });
+    expect([obj.unpaid.count, obj.partlyPaid.count]).toEqual([1, 1]);
+  });
+
   test("a recorded invoice has the bank's three columns, a missed one its payment", async () => {
     const [unmatched, missing, recorded] = await items();
     expect(recorded).toMatchObject({

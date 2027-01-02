@@ -9,6 +9,7 @@ import { refused, succeeded } from "../../utils/response.js";
 import {
   COLUMNS,
   GROUPS,
+  isSettled,
   mainParty,
   NOT_TRACKED,
   reconcile,
@@ -25,8 +26,9 @@ const STATUS_ORDER = [
   "Partly paid (UTR Received)",
   "Partly paid (Refer CREDABLE)",
   "Paid, not in bank",
-  "Fully paid (Refer CREDABLE)",
   "Fully paid (UTR Received)",
+  "Fully paid (Refer CREDABLE)",
+  "Settled by debit note",
   "Fully returned",
   NOT_TRACKED,
 ];
@@ -442,9 +444,12 @@ export async function outstanding(filters = {}) {
     (row) =>
       (!from || row.InvoiceDate >= from) && (!to || row.InvoiceDate <= to),
   );
-  // Fully paid and fully returned invoices await nothing; untracked ones are unknown.
+  // Settled and fully returned invoices await nothing; untracked ones are unknown.
   const open = inRange.filter(
-    (row) => !row.Status.startsWith("Fully ") && row.Status !== NOT_TRACKED,
+    (row) =>
+      !isSettled(row.Status) &&
+      row.Status !== "Fully returned" &&
+      row.Status !== NOT_TRACKED,
   );
   const total = (list) => ({
     count: list.length,

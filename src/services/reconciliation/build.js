@@ -250,6 +250,9 @@ function matchBank(payments, bank) {
   return found;
 }
 
+/** What an invoice settled by debit notes alone shows in place of a UTR. */
+export const SET_OFF_ONLY = "No money moved (set-off)";
+
 /**
  * Payment lines adjusted against debit notes: a check with no UTR whose lines
  * add to nothing moved no money.
@@ -342,6 +345,13 @@ function returnsOf(lines, invoiceQty) {
 }
 
 /** The status, as the client's sheet decides it. */
+/** Nothing came or is to come: debit notes covered all that was paid. */
+export const BY_DEBIT_NOTE = "Settled by debit note";
+
+/** Done with nothing held back: paid in full, or covered by debit notes. */
+export const isSettled = (status) =>
+  status.startsWith("Fully paid") || status === BY_DEBIT_NOTE;
+
 function statusOf({
   isTracked,
   paid,
@@ -349,6 +359,7 @@ function statusOf({
   due,
   held,
   noUtr,
+  setOffOnly,
   returnedWhole,
   irn,
   ages,
@@ -357,6 +368,7 @@ function statusOf({
   if (paid) {
     if (unseen > Math.max(ROUNDING, due * UNSEEN_SHARE))
       return "Paid, not in bank";
+    if (setOffOnly && !held) return BY_DEBIT_NOTE;
     return `${held ? "Partly" : "Fully"} paid (${noUtr ? "Refer CREDABLE" : "UTR Received"})`;
   }
   // All of it came back: there is no IRN or payment left to ask Flipkart for.
@@ -370,8 +382,8 @@ function statusOf({
     : `IRN ${irnStatus}`;
 }
 
-/** Fully paid: finished, unless something it was worked out from changes. */
-const isLocked = (row) => row.Status.startsWith("Fully paid");
+/** Settled rows are finished, unless something they came from changes. */
+const isLocked = (row) => isSettled(row.Status);
 
 /** Names everything one invoice's row is worked out from, whatever the order it was read in. */
 const printOf = (...lists) =>
@@ -552,6 +564,7 @@ export function reconcile({
       due,
       held: hairCut > 0,
       noUtr: noUtr.length > 0,
+      setOffOnly: cash.length === 0,
       returnedWhole,
       irn,
       ages: {
@@ -595,7 +608,7 @@ export function reconcile({
           unique(
             cash.map((p) => p.UtrNumber || "No UTR (Credable payment)"),
           ).join(", ")
-        : "No money moved (set-off)",
+        : SET_OFF_ONLY,
       LastPaymentDate:
         paid
           .map((p) => p.PaymentDate)
